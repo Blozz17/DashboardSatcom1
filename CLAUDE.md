@@ -21,6 +21,11 @@
    Antes de modificar un módulo, léelo de la PC.
 5. **Paquetes a la PC por anclas** (texto que se busca y se reemplaza, estilo `aplicar_n19.py`), no por número de línea ni sha,
    porque varios hilos tocan los mismos archivos. Siempre con respaldo previo en `respaldo_nXX_AAAAMMDD\`.
+   **Desde el 03/12 hay git local** (`C:\Program Files\Git\cmd\git.exe`, rama `main`, sin remoto): un commit por paquete
+   y una etiqueta por paquete/.exe (`n33` = base). El `.gitignore` deja fuera claves, perfiles, datos de clientes, respaldos y el .exe.
+   Nunca hacer push ni agregar remoto sin que Julian lo pida.
+9. **Núcleo común `satcom_core.py`**: ofuscación (ClsString) y lectura del mySatcom.config viven ahí; no volver a copiarlas en
+   un módulo. Fase 2 pendiente: pasar ahí la conexión SQL (`reprocesador_tramas.conectar_sql`) y la detección del secuencial.
 6. **No modifiques pruebas existentes**: las nuevas van en archivos nuevos (`pruebas\test_<tema>_AAAAMMDD.py`).
    Las pruebas usan un `.ini` portable temporal, nunca el registro (HKCU).
 7. **Claves solo en memoria.** Nada de contraseñas, usuarios de BD ni credenciales del API en archivos, memoria o mensajes.
@@ -133,6 +138,7 @@ bandeja del sistema, aviso urgente una vez al día (POR VENCER), «Seguir donde 
 | `satcom_theme.py` | 2.3.1 | Tema «El Diablo» (negro carbono, azul técnico, rojo solo en el botón principal, verde volt) y la clave de acceso |
 | `satcom_sesion.py` | 1.1 | Modo portable, candado de solo lectura, perfil del servidor (`perfil_sesion.json`, sin claves), incidente del ticket, «Sanitizar y salir» |
 | `avisos_ui.py` | 1.0 | Estilo común de alertas (rojo/ámbar/verde) |
+| `satcom_core.py` | 1.0 | Núcleo común: `desofuscar`/`ofuscar` (y 2), `parsear_cadena`, `leer_llaves`, `leer_mysatcom_config`. Lo usan Reprocesador 2.9.1, Diagnóstico 1.8.4 y Reprocesador Simphony 1.12.1 (y por ellos Pendientes, conciliador, flip_rx) |
 | `visor_json.py` | 1.0 | JSON a pantalla completa: desofusca Base64, formatea, busca sin tildes ni mayúsculas, resalta todo, «3 de 12», Enter/F3/Shift+F3, Esc |
 | `informe_dia.py` | 1.2 | «Informe del día» HTML, «Para hoy, en este orden», tendencia; `Revision diaria.bat` / `Programar revision diaria.bat` (tarea programada de usuario) |
 | `seguimiento.py` | 1.2 | `seguimiento_<servidor>.json`: nuevos, resueltos, días que lleva |
@@ -182,7 +188,7 @@ En el proyecto de Claude además: `RESUMEN_DETALLADO.md` (26/11), `docs_satcom\`
 ## 5. Pruebas y compilación
 
 ### Pruebas
-- `Correr pruebas.bat` o `python pruebas\correr_todas.py` (unittest, solo Python). **Último resultado: 391 de 391 (03/12, n33).**
+- `Correr pruebas.bat` o `python pruebas\correr_todas.py` (unittest, solo Python). **Último resultado: 400 de 400 (03/12, núcleo común).**
 - `python test_flip_rx.py` en la raíz: 48 de 48.
 - Smoke de interfaz en offscreen (`QT_QPA_PLATFORM=offscreen`). En la nube no hay libEGL: la GUI no se ve, por eso las pruebas reales van en la PC.
 - Si falla algo: re-correr solo lo que falló. Nuevas pruebas en archivos nuevos; no tocar las existentes (dos fijan `VERSION` de dashboard "3.10" y pendientes "1.2").

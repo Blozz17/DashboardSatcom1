@@ -41,7 +41,9 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from datetime import datetime
 
-VERSION = "1.12"                                           # cambio: ClaveTecnica/Pin de Colombia antes de enviar; v1.11: config arriba
+import satcom_core as SC                                   # nuevo v1.12.1: núcleo común (ofuscación)
+
+VERSION = "1.12.1"                                         # cambio 1.12.1 (03/12/2026): ofuscación desde satcom_core. 1.12: ClaveTecnica/Pin de Colombia antes de enviar; v1.11: config arriba
 
 RUTA_APPSETTINGS = r"C:\MySatcom\Satcom.Api.Integracion\appsettings.json"
 PAISES = ("cr", "col", "ec", "pa", "pe", "hn", "py", "BOV2")
@@ -58,46 +60,12 @@ SENSIBLES = ("password", "clave", "pwd", "secret", "token")
 
 
 # =========================================================================== ofuscacion / "descriptador"
-def desofuscar(v):
-    """ClsString.LeerCadenaOfuscada: Base64 -> UTF-8 -> letras en posicion par (cada letra iba seguida de 0/1).
-    Si no tiene ese formato se devuelve tal cual."""
-    v = (v or "").strip()
-    try:
-        d = base64.b64decode(v + "=" * (-len(v) % 4), validate=True).decode("utf-8")
-    except (binascii.Error, ValueError, UnicodeDecodeError):
-        return v
-    if len(d) >= 2 and len(d) % 2 == 0 and _relleno_01(d):
-        return d[::2]
-    return v
-
-
-def ofuscar(v):
-    """ClsString.OfuscarCadena: cada letra + (indice % 2), en Base64. Si ya viene ofuscado se deja igual."""
-    v = v or ""
-    if not v or desofuscar(v) != v:
-        return v
-    return base64.b64encode("".join(c + str(i % 2) for i, c in enumerate(v)).encode("utf-8")).decode("ascii")
-
-
-def desofuscar2(v):
-    """ClsString.LeerCadenaOfuscada2 = Leer(Rev(Leer(Rev(x)))). Si no tiene ese formato se devuelve tal cual."""
-    v = (v or "").strip()
-    a = desofuscar(v[::-1])
-    if a == v[::-1]:
-        return v
-    b = desofuscar(a[::-1])
-    return b if b != a[::-1] else v
-
-
-def ofuscar2(v):
-    """ClsString.OfuscarCadena2 = Rev(Ofuscar(Rev(Ofuscar(s))))."""
-    o = base64.b64encode("".join(c + str(i % 2) for i, c in enumerate(v or "")).encode("utf-8")).decode("ascii")
-    o = base64.b64encode("".join(c + str(i % 2) for i, c in enumerate(o[::-1])).encode("utf-8")).decode("ascii")
-    return o[::-1]
-
-
-def _relleno_01(d):
-    return all(d[i] == str((i // 2) % 2) for i in range(1, len(d), 2))
+# cambio v1.12.1: la ofuscación vive en satcom_core (núcleo común); aquí quedan los mismos nombres.
+desofuscar = SC.desofuscar                               # ClsString.LeerCadenaOfuscada
+ofuscar = SC.ofuscar                                     # ClsString.OfuscarCadena
+desofuscar2 = SC.desofuscar2                             # ClsString.LeerCadenaOfuscada2
+ofuscar2 = SC.ofuscar2                                   # ClsString.OfuscarCadena2
+_relleno_01 = SC._relleno_01
 
 
 def _parece_base64(s):

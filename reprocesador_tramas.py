@@ -56,7 +56,7 @@ except ImportError:
     pytds = None
 
 APP_TITULO = "Reprocesador de tramas"
-VERSION = "2.9"                    # cambio: Basic del API con credenciales ofuscadas (probado en lab: en claro da 401) y HTTP 200 sin número fiscal cuenta como error
+VERSION = "2.9.1"                  # cambio 2.9.1 (03/12/2026): config y ofuscación desde satcom_core. 2.9: Basic del API con credenciales ofuscadas (probado en lab: en claro da 401) y HTTP 200 sin número fiscal cuenta como error
 # cambio v2.8: Configurar del API se llena con UsuarioAPI/ClaveAPI/ApiUrl del mySatcom.config
 # cambio v2.7: el envío con secuencial ya no se cuelga (espera de bloqueo acotada y aviso de quién bloquea)
 # cambio v2.6: la prueba del API ubica el puerto donde responde FLIP (lab: 9011 era ApiV5)
@@ -579,61 +579,28 @@ def rutas_config_por_defecto() -> list:
             r"C:\MySatcom\mySatcom.config"]
 
 
+# cambio v2.9.1: config y ofuscación viven en satcom_core (núcleo común); aquí quedan los mismos nombres.
+# El import va dentro de cada función porque una prueba extrae estas funciones sin el módulo completo.
 def _parsear_conn_str(conn_str: str) -> dict:
-    p = {}
-    for parte in conn_str.split(";"):
-        if "=" in parte:
-            k, v = parte.split("=", 1)
-            p[k.strip().lower()] = v.strip()
-    int_sec = (p.get("integrated security") or p.get("trusted_connection") or "").lower()
-    return {"servidor": p.get("server") or p.get("data source") or "",
-            "base": p.get("initial catalog") or p.get("database") or "",
-            "usuario": p.get("user id") or p.get("uid") or "",
-            "clave": p.get("password") or p.get("pwd") or "",
-            "win_auth": int_sec in ("true", "yes", "sspi")}
+    import satcom_core
+    return satcom_core.parsear_cadena(conn_str)
 
 
 def leer_mysatcom_config(ruta: str) -> dict:
-    root = ET.parse(ruta).getroot()
-    keys = {}
-    for k in root.findall(".//Keys/myKey"):
-        n, v, e = k.find("Nombre"), k.find("Valor"), k.find("Encriptado")
-        if n is not None and n.text:
-            keys[n.text.strip()] = {
-                "valor": (v.text or "").strip() if v is not None else "",
-                "encriptado": (e.text or "").strip().lower() == "true" if e is not None else False}
-    conn, key_usada, enc = {}, "", False
-    for cand in ("Transaccional", "PivotConsulta", "TransaccionalMySatcom"):
-        if keys.get(cand, {}).get("valor"):
-            key_usada, enc = cand, keys[cand]["encriptado"]
-            conn = _parsear_conn_str(keys[cand]["valor"])
-            break
-    api = {"url": keys.get("ApiClientUrl", {}).get("valor", "") or keys.get("ApiUrl", {}).get("valor", ""),   # cambio v2.5
-           "usuario": desofuscar_config(keys.get("UsuarioAPI", {}).get("valor", "")),
-           "clave": desofuscar_config(keys.get("ClaveAPI", {}).get("valor", ""))}
-    return {"key_usada": key_usada, "encriptado": enc, "conn": conn, "api": api}
+    import satcom_core
+    return satcom_core.leer_mysatcom_config(ruta)
 
 
 def desofuscar_config(v: str) -> str:
-    """UsuarioAPI / ClaveAPI del mySatcom.config: Base64 de cada letra seguida de 0/1 ('s0a1t0...').
-    Si no tiene ese formato se devuelve tal cual."""
-    v = (v or "").strip()
-    try:
-        d = base64.b64decode(v + "=" * (-len(v) % 4), validate=True).decode("utf-8")
-    except (binascii.Error, ValueError):
-        return v
-    if len(d) >= 2 and len(d) % 2 == 0 and set(d[1::2]) <= {"0", "1"}:
-        return d[::2]
-    return v
+    """UsuarioAPI / ClaveAPI del mySatcom.config (ClsString). Si no tiene ese formato se devuelve tal cual."""
+    import satcom_core
+    return satcom_core.desofuscar(v)
 
 
 def ofuscar_config(v: str) -> str:
-    """nuevo v2.9: inverso de desofuscar_config (ClsString.OfuscarCadena): cada letra + (índice % 2), en Base64.
-    Si el valor ya viene ofuscado se devuelve tal cual (para no ofuscarlo dos veces)."""
-    v = v or ""
-    if not v or desofuscar_config(v) != v:
-        return v
-    return base64.b64encode("".join(c + str(i % 2) for i, c in enumerate(v)).encode("utf-8")).decode("ascii")
+    """nuevo v2.9: inverso de desofuscar_config. Si el valor ya viene ofuscado se devuelve tal cual."""
+    import satcom_core
+    return satcom_core.ofuscar(v)
 
 
 def sin_numero_fiscal(cuerpo) -> str:

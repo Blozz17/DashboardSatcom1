@@ -40,7 +40,9 @@ import zipfile
 from collections import OrderedDict
 from datetime import datetime
 
-VERSION = "1.8.3"                                        # 02/12/2026 1.8.3: vencimiento de la firma electrónica (sc_firma_emisor). 1.8.2 cambio: --revisar con ruta mala o XML dañado da un mensaje, no traceback (revisión 27/11/2026)
+import satcom_core as SC                                 # nuevo v1.8.4: núcleo común (config y ofuscación)
+
+VERSION = "1.8.4"                                        # 03/12/2026 1.8.4: config y ofuscación desde satcom_core. 02/12/2026 1.8.3: vencimiento de la firma electrónica (sc_firma_emisor). 1.8.2 cambio: --revisar con ruta mala o XML dañado da un mensaje, no traceback (revisión 27/11/2026)
 # cambio v1.8.1: ajustes tras correrlo en el lab (400 = login OK, se_usuario en sat_seguridad, emisor real)
 # cambio v1.8: prueba el login del API, revisa el usuario de Servicios y los bloqueos en SQL
 # cambio v1.7: config clasico (sin Rabbit/Redis/Seq) y FLIP en ApiUrl
@@ -85,42 +87,19 @@ class Hallazgo:
 
 def leer_config(ruta):
     """Lista de (nombre, valor, encriptado) en el orden del archivo (incluye repetidas)."""
-    texto = open(ruta, "rb").read()
-    root = ET.fromstring(texto)
-    out = []
-    for k in root.iter("myKey"):
-        n, v, e = k.find("Nombre"), k.find("Valor"), k.find("Encriptado")
-        if n is None or not (n.text or "").strip():
-            continue
-        out.append(((n.text or "").strip(), (v.text or "").strip() if v is not None else "",
-                    (e.text or "").strip().lower() == "true" if e is not None else False))
-    return out
+    return SC.leer_llaves(ruta)                                                            # cambio v1.8.4: núcleo común
 
 
 def desofuscar(v):
     """UsuarioAPI / ClaveAPI: Base64 de cada letra seguida de 0/1."""
-    v = (v or "").strip()
-    try:
-        d = base64.b64decode(v + "=" * (-len(v) % 4), validate=True).decode("utf-8")
-    except (binascii.Error, ValueError, UnicodeDecodeError):
-        return v
-    if len(d) >= 2 and len(d) % 2 == 0 and set(d[1::2]) <= {"0", "1"}:
-        return d[::2]
-    return v
+    return SC.desofuscar(v)                                                                # cambio v1.8.4: núcleo común
 
 
 def cadena(valor):
-    """'Server=x;User ID=y;...' -> dict con llaves en minuscula."""
-    d = {}
-    for parte in (valor or "").split(";"):
-        if "=" in parte:
-            k, v = parte.split("=", 1)
-            d[k.strip().lower()] = v.strip()
-    return {"servidor": d.get("server") or d.get("data source") or "",
-            "usuario": d.get("user id") or d.get("uid") or "",
-            "base": d.get("initial catalog") or d.get("database") or "",
-            "windows": (d.get("integrated security", "").lower() in ("true", "sspi", "yes")),
-            "tiene_clave": bool(d.get("password") or d.get("pwd"))}
+    """'Server=x;User ID=y;...' -> dict sin la clave (solo dice si la trae)."""
+    c = SC.parsear_cadena(valor)                                                           # cambio v1.8.4: núcleo común
+    return {"servidor": c["servidor"], "usuario": c["usuario"], "base": c["base"],
+            "windows": c["win_auth"], "tiene_clave": bool(c["clave"])}
 
 
 def colas(valor):
@@ -793,10 +772,7 @@ def _get(url, espera=4):
 
 def ofuscar(v):                                                                            # nuevo v1.8
     """Inverso de desofuscar (ClsString.OfuscarCadena). Si ya viene ofuscado se deja igual."""
-    v = (v or "").strip()
-    if not v or desofuscar(v) != v:
-        return v
-    return base64.b64encode("".join(c + str(i % 2) for i, c in enumerate(v)).encode("utf-8")).decode("ascii")
+    return SC.ofuscar((v or "").strip())                                                   # cambio v1.8.4: núcleo común
 
 
 RUTA_CONSULTA_FLIP = "/api/flip/integracion/consultaTramasFiltro"
