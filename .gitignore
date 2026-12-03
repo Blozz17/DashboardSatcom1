@@ -1,0 +1,36 @@
+# Repo local del Centro de herramientas (sin remoto). Solo código, reglas y documentación.
+
+# Compilación y entornos
+build/
+dist/
+.venv*/
+__pycache__/
+*.pyc
+*.exe
+*.zip
+*.spec.bak
+Herramientas SatcomLa/
+
+# Respaldos viejos (desde ahora el respaldo es el commit)
+respaldo_*/
+*.bak
+
+# Claves, perfiles y datos de clientes: nunca al repo
+claves_web.json
+perfil_sesion.json
+reprocesador_settings.json
+servidores_web.json
+bitacora.jsonl
+seguimiento_*.json
+firma_huella.txt
+*.ini
+datos/
+pendientes/
+micros_carga/
+RX_desde_BD/
+reproceso_web/
+sql/
+ajustes/
+
+# Capturas sueltas
+*.png

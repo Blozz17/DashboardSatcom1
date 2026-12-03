@@ -1,0 +1,48 @@
+HERRAMIENTAS SATCOMLA - EL .EXE SIN ALERTAS
+============================================
+
+1. Construirlo (en el equipo con Python)
+   Doble clic en "Construir exe.bat". Al final quedan:
+     SatcomHerramientas.zip   lo que se lleva a los otros equipos
+     SHA256.txt               huellas para comprobar que el archivo llego igual
+   En el otro equipo: descomprimir en una carpeta propia (ej. C:\Herramientas) y abrir
+   SatcomHerramientas.exe. Pide la clave, igual que siempre.
+
+   Un solo .exe (sin carpeta ni .zip): doble clic en "Construir exe unico.bat".
+   Queda SatcomHerramientas.exe en esta carpeta; ese archivo solo es lo que llevas. Tarda unos
+   segundos mas en abrir (se descomprime en TEMP) y algunos antivirus lo marcan mas.
+
+2. Que se hizo para que el antivirus no desconfie
+   - Carpeta con el .exe y sus librerias, en vez de un solo .exe que se descomprime al abrir.
+   - Sin compresion UPX.
+   - Icono y datos de version (autor, descripcion, version) en Propiedades > Detalles.
+   - Permisos normales: nunca pide administrador.
+   - El .exe solo abre los modulos propios del Centro (cada uno pide la clave); no sirve para
+     correr otros scripts.
+   - Si un antivirus igual lo marca: "Construir exe.bat /bootloader" recompila el arranque de
+     PyInstaller en tu equipo (necesita Visual Studio Build Tools - C++).
+
+3. El aviso azul de Windows ("Windows protegio su PC")
+   Ese aviso es SmartScreen. Sale con programas que llegan descargados de internet o del correo
+   y que no estan firmados o todavia no tienen reputacion. Ningun cambio en el codigo lo quita
+   del todo; lo que lo quita es:
+   a) Firmar el .exe con un certificado de firma de codigo de una entidad reconocida
+      (paso 4 de abajo). La reputacion se gana con el uso; desde 2024 ni los certificados EV
+      la dan de inmediato.
+   b) Repartirlo por los canales internos de la empresa (carpeta de red, herramienta de
+      despliegue, USB), no por correo ni por un enlace de descarga.
+   c) Si TI usa un certificado interno, que lo instale por directiva en "Editores de confianza".
+   No le pidas a los usuarios que desactiven el antivirus ni SmartScreen.
+
+4. Firma digital (opcional, recomendada)
+   - Necesitas un certificado de firma de codigo instalado en tu usuario de Windows y el
+     Windows SDK (trae signtool.exe).
+   - Crea un archivo "firma_huella.txt" junto al .bat con UNA linea: la huella (thumbprint)
+     del certificado. La sacas con PowerShell:
+        Get-ChildItem Cert:\CurrentUser\My -CodeSigningCert | Format-List Subject, Thumbprint
+   - El .bat firma con SHA256 y sello de tiempo, y lo verifica. Ninguna clave se guarda en
+     archivos.
+
+5. Si Microsoft Defender lo marca por error
+   Se puede enviar como "falso positivo" en https://www.microsoft.com/wdsi/filesubmission
+   (adjunta el .exe y el SHA256).

@@ -1,0 +1,59 @@
+{
+  "BOGCC": {
+    "RazonSocialEmisor": "Pais=Colombia;Nemonico=OHP;Id=1;Identificacion=9011397430;Operador Hotelero Pactia Corferias S.A.S",
+    "Establecimiento": "001",
+    "CodigoEmisor": "14",
+    "RucEmisor": "9011397430",
+    "DocAmts": false,
+    "FormasPago": {
+      "48": "Tarjeta",
+      "ZZZ": "Acuerdo"
+    },
+    "Resoluciones": {
+      "FACTURA": {
+        "Resolucion": "18764110809036",
+        "FechaResolucion": "2026-06-04T00:00:00",
+        "Prefijo": "HBC",
+        "SecuenciaInicio": "81813.0",
+        "SecuenciaFin": "100000.0",
+        "FechaInicio": "2026-06-04T00:00:00",
+        "FechaFin": "2027-06-04T00:00:00"
+      }
+    }
+  },
+  "HILLARY": {
+    "CodigoEmisor": "638",
+    "RazonSocialEmisor": "País=Ecuador;Nemonico=HNR;Id=2;Identificación=0791737788001;Granja La Colina C.A. GRANCOL",
+    "Establecimiento": "002",
+    "RucEmisor": "0791737788001",
+    "DocAmts": false,
+    "FormasPago": {
+      "01": "Contado",
+      "20": "Cheque"
+    },
+    "Resoluciones": {
+      "FACTURA": {}
+    }
+  },
+  "OXOWG": {
+    "CodigoEmisor": "62",
+    "RazonSocialEmisor": "CO OXOHOTEL WAYA WUAJIRA SAS(OHW-9): Identificacion=9005561246",
+    "Establecimiento": "001",
+    "RucEmisor": "9005561246",
+    "DocAmts": false,
+    "FormasPago": {
+      "48": "Tarjeta"
+    },
+    "Resoluciones": {
+      "FACTURA": {
+        "Resolucion": "18764090416013",
+        "FechaResolucion": "2025-03-13T00:00:00",
+        "Prefijo": "FE",
+        "SecuenciaInicio": "1.0",
+        "SecuenciaFin": "1000000.0",
+        "FechaInicio": "2025-03-13T00:00:00",
+        "FechaFin": "2027-03-13T00:00:00"
+      }
+    }
+  }
+}

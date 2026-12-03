@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Desofuscador de tramas · Satcom</title>
+<style>
+  :root { --bg:#0b0b0a; --sf:#151410; --sf2:#1d1b15; --ln:#2f2a1a; --ink:#f3ecd8; --mut:#a39a82; --acc:#d4af37; --ok:#7bc47f; --err:#e07a6a; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:14px/1.45 "Segoe UI", system-ui, sans-serif; }
+  header { padding:18px 26px 6px; }
+  h1 { margin:0; font-size:22px; color:var(--acc); font-weight:600; }
+  .sub { color:var(--mut); margin-top:4px; }
+  main { padding:10px 26px 26px; display:grid; gap:14px; }
+  .card { background:var(--sf); border:1px solid var(--ln); border-radius:14px; padding:14px 16px; }
+  textarea { width:100%; min-height:150px; background:var(--sf2); color:var(--ink); border:1px solid var(--ln); border-radius:10px;
+             padding:10px; font:12px/1.4 Consolas, "Cascadia Mono", monospace; resize:vertical; }
+  .fila { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:10px; }
+  button, label.btn { background:var(--sf2); color:var(--ink); border:1px solid var(--ln); border-radius:9px; padding:7px 14px;
+                      cursor:pointer; font:inherit; }
+  button.pri { background:var(--acc); color:#111; border-color:var(--acc); font-weight:600; }
+  button:hover, label.btn:hover { border-color:var(--acc); }
+  input[type=file] { display:none; }
+  input[type=search] { background:var(--sf2); color:var(--ink); border:1px solid var(--ln); border-radius:9px; padding:7px 10px; min-width:240px; }
+  .estado { color:var(--mut); }
+  .lista { display:grid; gap:10px; }
+  .doc { border:1px solid var(--ln); border-radius:12px; overflow:hidden; }
+  .doc .cab { display:flex; gap:14px; flex-wrap:wrap; align-items:center; padding:9px 12px; background:var(--sf2); }
+  .doc .cab b { color:var(--acc); }
+  .doc .cab button { white-space:nowrap; }
+  .tag { font-size:12px; padding:1px 8px; border-radius:20px; border:1px solid var(--ln); color:var(--mut); }
+  .tag.ok { color:var(--ok); border-color:var(--ok); } .tag.err { color:var(--err); border-color:var(--err); }
+  pre { margin:0; padding:12px; max-height:520px; overflow:auto; font:12px/1.45 Consolas, "Cascadia Mono", monospace; white-space:pre; }
+  .k { color:#e6c766; } .s { color:#9fd3a3; } .n { color:#8fc0e8; } .b { color:#e09bd0; }
+  .vacio { color:var(--mut); padding:6px 2px; }
+  .err { color:var(--err); }
+  footer { color:var(--mut); font-size:12px; padding:0 26px 18px; }
+  label.cmp { color:var(--mut); font-size:13px; display:flex; gap:5px; align-items:center; cursor:pointer; }
+  #comparacion table { width:100%; border-collapse:collapse; font-size:12.5px; table-layout:fixed; }
+  #comparacion th, #comparacion td { text-align:left; padding:5px 10px; border-top:1px solid var(--ln); vertical-align:top; overflow-wrap:anywhere; }
+  #comparacion th { color:var(--mut); font-weight:500; } #comparacion td.r { font-family:Consolas,monospace; color:#e6c766; }
+  #comparacion td.a { color:var(--err); } #comparacion td.b { color:var(--ok); } #comparacion h3 { margin:0 0 6px; color:var(--acc); font-size:15px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Desofuscador de tramas</h1>
+  <div class="sub">Pega una trama de <code>log_tramas_flip</code> (Base64 de 4 bytes de largo + GZip), varias filas copiadas de SSMS
+    o carga un txt/csv exportado. Todo pasa en este navegador: no se conecta a nada y no guarda nada.</div>
+</header>
+<main>
+  <div class="card">
+    <textarea id="entrada" placeholder="H4sIAAAAAAAA…   o   las filas de SSMS (id, id_externo, numero_comprobante, fecha_in, estado, trama…)"></textarea>
+    <div class="fila">
+      <button class="pri" id="b_ver">Desofuscar</button>
+      <label class="btn">Cargar txt / csv…<input type="file" id="archivo" accept=".txt,.csv,.tsv,.json,.log"></label>
+      <button id="b_limpiar">Limpiar</button>
+      <input type="search" id="filtro" placeholder="Filtrar por BillNo, folio, número, nombre…">
+      <span class="estado" id="estado"></span>
+    </div>
+  </div>
+  <div class="fila" id="acciones" style="display:none">
+    <button id="b_copiar_todo">Copiar todo (JSON)</button>
+    <button id="b_bajar_todo">Descargar todo (.json)</button>
+    <button id="b_comparar">Comparar las 2 marcadas</button>
+    <span class="estado">Marca dos tramas (por ejemplo, la que pasó y la que fue rechazada) para ver solo lo que cambia.</span>
+  </div>
+  <div class="card" id="comparacion" style="display:none"></div>
+  <div class="lista" id="lista"></div>
+</main>
+<footer>Satcom · Centro de herramientas · desofuscador.html 1.1 (02/12/2026). Funciona sin internet en Edge o Chrome.</footer>
+
+<script>
+"use strict";
+// ---------------------------------------------------------------- inflate (respaldo si el navegador no trae DecompressionStream)
+// Inflate DEFLATE (RFC 1951) mínimo, basado en el algoritmo de tinf (dominio público).
+const Inflate = (() => {
+  function Tree() { this.table = new Uint16Array(16); this.trans = new Uint16Array(288); }
+  const sltree = new Tree(), sdtree = new Tree();
+  const lbits = new Uint8Array(30), lbase = new Uint16Array(30), dbits = new Uint8Array(30), dbase = new Uint16Array(30);
+  const clcidx = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
+  function bitsBase(bits, base, delta, first) {
+    for (let i = 0; i < delta; i++) bits[i] = 0;
+    for (let i = 0; i < 30 - delta; i++) bits[i + delta] = (i / delta) | 0;
+    for (let i = 0, sum = first; i < 30; i++) { base[i] = sum; sum += 1 << bits[i]; }
+  }
+  bitsBase(lbits, lbase, 4, 3); bitsBase(dbits, dbase, 2, 1);
+  lbits[28] = 0; lbase[28] = 258;
+  function build(t, lengths, off, num) {
+    const offs = new Uint16Array(16);
+    t.table.fill(0);
+    for (let i = 0; i < num; i++) t.table[lengths[off + i]]++;
+    t.table[0] = 0;
+    for (let i = 0, sum = 0; i < 16; i++) { offs[i] = sum; sum += t.table[i]; }
+    for (let i = 0; i < num; i++) if (lengths[off + i]) t.trans[offs[lengths[off + i]]++] = i;
+  }
+  (function fixed() {
+    const l = new Uint8Array(288);
+    for (let i = 0; i < 144; i++) l[i] = 8; for (let i = 144; i < 256; i++) l[i] = 9;
+    for (let i = 256; i < 280; i++) l[i] = 7; for (let i = 280; i < 288; i++) l[i] = 8;
+    build(sltree, l, 0, 288);
+    const d = new Uint8Array(30).fill(5); build(sdtree, d, 0, 30);
+  })();
+  function inflate(src) {
+    let pos = 0, tag = 0, cnt = 0;
+    let out = new Uint8Array(Math.max(1024, src.length * 6)), olen = 0;
+    const need = n => { if (olen + n > out.length) { const o = new Uint8Array(Math.max(out.length * 2, olen + n)); o.set(out.subarray(0, olen)); out = o; } };
+    const bit = () => { if (!cnt--) { if (pos >= src.length) throw new Error("datos incompletos"); tag = src[pos++]; cnt = 7; } const b = tag & 1; tag >>>= 1; return b; };
+    const bits = (num, base) => { let v = 0; for (let i = 0; i < num; i++) v |= bit() << i; return v + base; };
+    const sym = t => { let sum = 0, cur = 0, len = 0; do { cur = 2 * cur + bit(); len++; sum += t.table[len]; cur -= t.table[len]; } while (cur >= 0); return t.trans[sum + cur]; };
+    const ltree = new Tree(), dtree = new Tree();
+    function dynamic() {
+      const hlit = bits(5, 257), hdist = bits(5, 1), hclen = bits(4, 4);
+      const lengths = new Uint8Array(320);
+      for (let i = 0; i < hclen; i++) lengths[clcidx[i]] = bits(3, 0);
+      const code = new Tree(); build(code, lengths, 0, 19);
+      for (let num = 0; num < hlit + hdist;) {
+        const s = sym(code);
+        if (s === 16) { const p = lengths[num - 1]; for (let l = bits(2, 3); l; l--) lengths[num++] = p; }
+        else if (s === 17) { for (let l = bits(3, 3); l; l--) lengths[num++] = 0; }
+        else if (s === 18) { for (let l = bits(7, 11); l; l--) lengths[num++] = 0; }
+        else lengths[num++] = s;
+      }
+      build(ltree, lengths, 0, hlit); build(dtree, lengths, hlit, hdist);
+    }
+    function block(lt, dt) {
+      for (;;) {
+        let s = sym(lt);
+        if (s === 256) return;
+        if (s < 256) { need(1); out[olen++] = s; continue; }
+        s -= 257;
+        const len = bits(lbits[s], lbase[s]); const d = sym(dt); const offs = olen - bits(dbits[d], dbase[d]);
+        if (offs < 0) throw new Error("distancia inválida");
+        need(len); for (let i = 0; i < len; i++) out[olen++] = out[offs + i];
+      }
+    }
+    let final;
+    do {
+      final = bit(); const type = bits(2, 0);
+      if (type === 0) {
+        cnt = 0; const len = src[pos] | (src[pos + 1] << 8); pos += 4;
+        need(len); out.set(src.subarray(pos, pos + len), olen); olen += len; pos += len;
+      } else if (type === 1) block(sltree, sdtree);
+      else if (type === 2) { dynamic(); block(ltree, dtree); }
+      else throw new Error("bloque inválido");
+    } while (!final);
+    return out.subarray(0, olen);
+  }
+  function gunzip(b) {
+    if (b[0] !== 0x1f || b[1] !== 0x8b || b[2] !== 8) throw new Error("no es GZip");
+    const flg = b[3]; let p = 10;
+    if (flg & 4) p += 2 + (b[p] | (b[p + 1] << 8));
+    if (flg & 8) while (b[p++]);
+    if (flg & 16) while (b[p++]);
+    if (flg & 2) p += 2;
+    return inflate(b.subarray(p));
+  }
+  return { gunzip, inflate };
+})();
+
+// ---------------------------------------------------------------- desofuscar
+const RE_B64 = /[A-Za-z0-9+/]{40,}={0,2}/g;
+
+function b64aBytes(t) {
+  const limpio = t.replace(/\s+/g, "");
+  const bin = atob(limpio + "===".slice((limpio.length + 3) % 4));
+  const u = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+  return u;
+}
+
+async function gunzipNativo(bytes) {
+  if (typeof DecompressionStream === "undefined") throw new Error("sin DecompressionStream");
+  const s = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+  return new Uint8Array(await new Response(s).arrayBuffer());
+}
+
+async function gunzip(bytes) {
+  try { return await gunzipNativo(bytes); } catch (e) { return Inflate.gunzip(bytes); }
+}
+
+// trama -> texto. Formato de log_tramas_flip: 4 bytes con el largo + GZip. También acepta GZip solo o JSON en Base64.
+async function desofuscar(b64) {
+  const b = b64aBytes(b64);
+  const intentos = [];
+  for (const ini of [4, 0]) {
+    const sub = b.subarray(ini);
+    if (sub[0] === 0x1f && sub[1] === 0x8b) {
+      try { return new TextDecoder("utf-8").decode(await gunzip(sub)); } catch (e) { intentos.push(e.message); }
+    }
+  }
+  try { const t = new TextDecoder("utf-8", { fatal: true }).decode(b); if (/^\s*[{\[<]/.test(t)) return t; } catch (e) { /* no es texto */ }
+  throw new Error("no es una trama (Base64 + GZip)" + (intentos.length ? ": " + intentos[0] : ""));
+}
+
+function campo(js, ruta) { return ruta.split(".").reduce((o, k) => (o && typeof o === "object") ? o[k] : undefined, js); }
+
+function cabecera(js) {
+  const di = campo(js, "DocumentInfo") || {}, fh = campo(js, "FolioInfo.FolioHeaderInfo") || {};
+  return { hotel: di.HotelCode, bill: di.BillNo || fh.BillNo, pais: di.CountryCode, folio: fh.FolioNo,
+           tipo: fh.QueueName || di.FolioType, fiscal: di.FiscalFolioId || fh.FiscalBillNo,
+           nc: fh.AssociatedBillFiscalBillNo };
+}
+
+// filas pegadas de SSMS: si hay encabezado se usan sus nombres; si no, solo la trama
+async function filas(texto) {
+  const lineas = texto.split(/\r?\n/).map(l => l.trim()).filter(l => l);
+  if (lineas.length && lineas.every(l => /^[A-Za-z0-9+/]+={0,2}$/.test(l))) {   // solo Base64: una por línea o una partida
+    if (lineas.length > 1) {
+      try { for (const l of lineas) await desofuscar(l); return lineas.map(l => ({ trama: l, meta: {} })); } catch (e) { /* partida */ }
+    }
+    return [{ trama: lineas.join(""), meta: {} }];
+  }
+  const sep = lineas[0] && (lineas[0].includes("\t") ? "\t" : (lineas[0].split(";").length > lineas[0].split(",").length ? ";" : ","));
+  const enc = lineas[0] && /trama/i.test(lineas[0]) && !lineas[0].match(RE_B64) ? lineas[0].split(sep).map(x => x.trim().toLowerCase()) : null;
+  const iTrama = enc ? enc.indexOf("trama") : -1;
+  const out = [];
+  for (const l of enc ? lineas.slice(1) : lineas) {
+    let trama = "";
+    if (iTrama >= 0) trama = (l.split(sep)[iTrama] || "").trim().replace(/^"|"$/g, "");
+    if (!/^[A-Za-z0-9+/]{16,}={0,2}$/.test(trama)) {
+      const m = l.match(RE_B64);
+      if (!m) continue;
+      trama = m.reduce((a, b) => (b.length > a.length ? b : a));
+    }
+    const meta = {};
+    if (enc) l.split(sep).forEach((v, i) => { if (enc[i] && enc[i] !== "trama" && enc[i] !== "request_opera") meta[enc[i]] = v.trim(); });
+    out.push({ trama, meta });
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- pantalla
+const $ = id => document.getElementById(id);
+let docs = [], marcadas = [];
+
+function esc(s) { return String(s).replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]); }
+function resaltar(json) {
+  return esc(json).replace(/("(?:\\.|[^"\\])*")(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g,
+    (m, str, dos, lit) => str ? (dos ? '<span class="k">' + str + "</span>" + dos : '<span class="s">' + str + "</span>")
+                              : lit ? '<span class="b">' + m + "</span>" : '<span class="n">' + m + "</span>");
+}
+
+function bajar(nombre, texto) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([texto], { type: "application/json" }));
+  a.download = nombre; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+function pintar() {
+  const f = $("filtro").value.trim().toLowerCase();
+  const lista = $("lista"); lista.innerHTML = "";
+  const vis = docs.filter(d => !f || (d.texto + " " + JSON.stringify(d.meta)).toLowerCase().includes(f));
+  if (!vis.length) { lista.innerHTML = '<div class="vacio">' + (docs.length ? "Nada coincide con el filtro." : "") + "</div>"; }
+  vis.forEach((d, i) => {
+    const el = document.createElement("div"); el.className = "doc";
+    const c = d.cab || {}, m = d.meta || {};
+    const est = m.estado === "1" ? '<span class="tag ok">estado 1</span>' : (m.estado ? '<span class="tag err">estado ' + esc(m.estado) + "</span>" : "");
+    const partes = [["Hotel", c.hotel], ["BillNo", c.bill], ["Folio", c.folio], ["País", c.pais], ["Tipo", c.tipo],
+                    ["Número", m.numero_comprobante || c.fiscal], ["Factura que anula", c.nc], ["Fecha", m.fecha_in], ["id", m.id]]
+      .filter(p => p[1]).map(p => p[0] + " <b>" + esc(p[1]) + "</b>").join(" · ");
+    el.innerHTML = '<div class="cab"><span>' + (partes || "Trama " + (i + 1)) + "</span>" + est +
+      '<span style="flex:1"></span>' + (docs.length > 1 && !d.error ? '<label class="cmp"><input type="checkbox" data-a="marcar"' +
+      (marcadas.includes(d) ? " checked" : "") + '>Comparar</label>' : "") + '<button data-a="copiar">Copiar</button><button data-a="bajar">Descargar</button></div>' +
+      (d.error ? '<pre class="err">' + esc(d.error) + "</pre>" : "<pre>" + resaltar(d.texto) + "</pre>");
+    const mk = el.querySelector('[data-a="marcar"]');
+    if (mk) mk.onchange = () => { marcadas = marcadas.filter(x => x !== d); if (mk.checked) marcadas.push(d); if (marcadas.length > 2) marcadas.shift(); pintar(); };
+    el.querySelector('[data-a="copiar"]').onclick = () => navigator.clipboard.writeText(d.texto).then(() => $("estado").textContent = "Copiado.");
+    el.querySelector('[data-a="bajar"]').onclick = () => bajar("trama_" + (c.bill || m.id || i + 1) + ".json", d.texto);
+    lista.appendChild(el);
+  });
+  $("acciones").style.display = docs.length > 1 ? "flex" : "none";
+}
+
+function aplanar(v, ruta, out) {
+  if (v && typeof v === "object") {
+    const ks = Array.isArray(v) ? v.map((_, i) => i) : Object.keys(v);
+    if (!ks.length) out[ruta || "(raíz)"] = Array.isArray(v) ? "[]" : "{}";
+    ks.forEach(k => aplanar(v[k], ruta === "" ? String(k) : ruta + (Array.isArray(v) ? "[" + k + "]" : "." + k), out));
+  } else out[ruta || "(raíz)"] = v === null ? "null" : (typeof v === "string" ? v : JSON.stringify(v));
+  return out;
+}
+function comparar(a, b) {
+  const A = aplanar(a, "", {}), B = aplanar(b, "", {}), out = [];
+  const ks = Array.from(new Set(Object.keys(A).concat(Object.keys(B))));
+  ks.forEach(k => { if (!(k in B)) out.push([k, A[k], undefined]); else if (!(k in A)) out.push([k, undefined, B[k]]); else if (A[k] !== B[k]) out.push([k, A[k], B[k]]); });
+  return out;
+}
+function nombreDoc(d) { const c = d.cab || {}, m = d.meta || {}; return "BillNo " + (c.bill || "?") + (m.numero_comprobante ? " · " + m.numero_comprobante : "") + (m.estado ? " · estado " + m.estado : ""); }
+function verComparacion() {
+  const caja = $("comparacion");
+  if (marcadas.length !== 2) { caja.style.display = "none"; $("estado").textContent = "Marca exactamente dos tramas para compararlas."; return; }
+  let a, b;
+  try { a = JSON.parse(marcadas[0].texto); b = JSON.parse(marcadas[1].texto); } catch (e) { $("estado").textContent = "Solo se comparan tramas en JSON."; return; }
+  const dif = comparar(a, b);
+  const fila = r => "<tr><td class='r'>" + esc(r[0]) + "</td><td class='a'>" + (r[1] === undefined ? "<i>(no está)</i>" : esc(r[1])) +
+                    "</td><td class='b'>" + (r[2] === undefined ? "<i>(no está)</i>" : esc(r[2])) + "</td></tr>";
+  caja.innerHTML = "<h3>" + dif.length + " diferencia(s)</h3><table><tr><th style='width:34%'>Campo</th><th>A: " + esc(nombreDoc(marcadas[0])) +
+    "</th><th>B: " + esc(nombreDoc(marcadas[1])) + "</th></tr>" + (dif.length ? dif.slice(0, 2000).map(fila).join("") : "<tr><td colspan='3'>Son iguales.</td></tr>") +
+    (dif.length > 2000 ? "<tr><td colspan='3'>… y " + (dif.length - 2000) + " más</td></tr>" : "") + "</table>";
+  caja.style.display = "block"; caja.scrollIntoView({ behavior: "smooth" });
+}
+
+async function procesar(texto) {
+  const fs = await filas(texto);
+  if (!fs.length) { $("estado").textContent = "No encontré ninguna trama (Base64 de más de 40 caracteres)."; docs = []; return pintar(); }
+  $("estado").textContent = "Desofuscando " + fs.length + "…";
+  docs = []; marcadas = []; $("comparacion").style.display = "none";
+  for (const f of fs) {
+    try {
+      const crudo = await desofuscar(f.trama);
+      let texto = crudo, cab = {};
+      try { const js = JSON.parse(crudo); texto = JSON.stringify(js, null, 2); cab = cabecera(js); } catch (e) { /* XML u otro: se muestra igual */ }
+      docs.push({ texto, cab, meta: f.meta });
+    } catch (e) { docs.push({ texto: "", error: e.message, cab: {}, meta: f.meta }); }
+  }
+  const malas = docs.filter(d => d.error).length;
+  $("estado").textContent = docs.length + " trama(s)" + (malas ? ", " + malas + " no se pudieron leer" : "") + ".";
+  pintar();
+}
+
+$("b_ver").onclick = () => procesar($("entrada").value);
+$("b_comparar").onclick = verComparacion;
+$("b_limpiar").onclick = () => { $("entrada").value = ""; docs = []; marcadas = []; $("comparacion").style.display = "none"; $("estado").textContent = ""; pintar(); };
+$("filtro").oninput = pintar;
+$("archivo").onchange = e => { const f = e.target.files[0]; if (!f) return; f.text().then(t => { $("entrada").value = t.length > 200000 ? "" : t; procesar(t); }); e.target.value = ""; };
+$("b_copiar_todo").onclick = () => navigator.clipboard.writeText("[\n" + docs.filter(d => !d.error).map(d => d.texto).join(",\n") + "\n]").then(() => $("estado").textContent = "Copiado todo.");
+$("b_bajar_todo").onclick = () => bajar("tramas.json", "[\n" + docs.filter(d => !d.error).map(d => d.texto).join(",\n") + "\n]");
+document.addEventListener("paste", e => { if (document.activeElement !== $("entrada")) { const t = e.clipboardData.getData("text"); if (t) { $("entrada").value = t; procesar(t); } } });
+$("entrada").addEventListener("keydown", e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) procesar($("entrada").value); });
+window.__test = { desofuscar, filas, cabecera, Inflate, comparar };
+</script>
+</body>
+</html>

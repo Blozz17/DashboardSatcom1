@@ -1,0 +1,162 @@
+{
+ "_leeme": "Reglas fiscales por pais que el Doctor de tramas (y por el, la aduana de Reprocesos) revisa antes de reenviar. Se editan aqui, sin tocar el codigo. tipo: presente | igual | distinto | prefijo | rango | edad_max_min | futura_min. pais: CO, EC, CR, PA, BO o * (todos). solo_no_autorizado: la regla no aplica a comprobantes ya autorizados. En titulo y detalle se puede usar {valor}, {prefijo}, {numero}, {inicio}, {fin}, {minutos}. fix: clave de correccion automatica del Doctor (opcional).",
+ "version": 2,
+ "reglas": [
+  {
+   "id": "bo_sello_3min",
+   "pais": "BO",
+   "nivel": "AVISO",
+   "tipo": "edad_max_min",
+   "campo": "FechaEmision",
+   "minutos": 3,
+   "utc": -4,
+   "solo_no_autorizado": true,
+   "titulo": "FechaEmision con {minutos} min de antiguedad",
+   "detalle": "El SIN la rechaza si no se envia dentro de los 3 minutos: sellar la hora de Bolivia justo antes de enviar.",
+   "fix": "bolivia"
+  },
+  {
+   "id": "cr_num_autorizacion",
+   "pais": "CR",
+   "nivel": "ERROR",
+   "tipo": "presente",
+   "campo": "NumeroAutorizacion",
+   "solo_no_autorizado": true,
+   "titulo": "Trae NumeroAutorizacion en un comprobante no autorizado",
+   "detalle": "En Costa Rica se quitan los 5 campos de autorizacion (ClaveAcceso, NumeroAutorizacion, FechaIN, FechaAutorizacion y EstadoComprobante) y va con el siguiente consecutivo."
+  },
+  {
+   "id": "co_prefijo",
+   "pais": "CO",
+   "nivel": "AVISO",
+   "tipo": "prefijo",
+   "campo": "NumeroDocumento",
+   "campo_prefijo": "ResolucionFiscal/Prefijo",
+   "solo_no_autorizado": true,
+   "titulo": "El numero {numero} no empieza con el prefijo {prefijo} de la resolucion",
+   "detalle": "La DIAN valida prefijo y resolucion vigentes: revisar la config del hotel o el punto (TerminalID)."
+  },
+  {
+   "id": "co_rango",
+   "pais": "CO",
+   "nivel": "ERROR",
+   "tipo": "rango",
+   "campo": "NumeroDocumento",
+   "campo_inicio": "ResolucionFiscal/SecuenciaInicio",
+   "campo_fin": "ResolucionFiscal/SecuenciaFin",
+   "solo_no_autorizado": true,
+   "titulo": "Numero {valor} fuera del rango {inicio}-{fin} de la resolucion",
+   "detalle": "Rechazo FAD05 de la DIAN: el consecutivo esta fuera de la resolucion. Usar la resolucion vigente (ver sc_emision_documento)."
+  },
+  {
+   "id": "ec_ruc_pruebas",
+   "pais": "EC",
+   "nivel": "AVISO",
+   "tipo": "igual",
+   "campo": "RucEmisor",
+   "valor": "1790824845001",
+   "titulo": "Trama con la identidad de pruebas compartida del SRI (RUC {valor})",
+   "detalle": "Sirve solo para validar estructura: volver a los datos reales del emisor antes del envio definitivo."
+  },
+  {
+   "id": "todos_fecha_futura",
+   "pais": "*",
+   "nivel": "AVISO",
+   "tipo": "futura_min",
+   "campo": "FechaEmision",
+   "minutos": 10,
+   "solo_no_autorizado": true,
+   "titulo": "FechaEmision en el futuro ({valor})",
+   "detalle": "Los entes rechazan fechas posteriores a la recepcion. Revisar la hora del servidor o del POS."
+  }
+ ],
+ "_leeme_mensajes": "mensajes (nuevo v2, Doctor 1.13): catalogo de rechazos del ente fiscal. patron = expresion regular sobre el mensaje de rechazo; causa y accion = lo que muestra el Doctor y va al texto del cliente; fix = clave de correccion automatica del Doctor (opcional, debe existir); no_reenviar = true si reenviar duplica o empeora (Reprocesos lo deja en manual). Fuente: SARA (manual de mySatcom) y tickets. Se agregan sin tocar el codigo; los mensajes del codigo siguen valiendo.",
+ "mensajes": [
+  {
+   "pais": "CO",
+   "patron": "\\b(FAD09[ab]?|FAB08a?)\\b",
+   "causa": "DIAN FAD09/FAB08: la fecha de emision esta fuera de la vigencia de la resolucion.",
+   "accion": "Actualizar la vigencia de la resolucion en mySatcom despues de renovarla (sc_emision_documento) y reenviar."
+  },
+  {
+   "pais": "CO",
+   "patron": "\\bFAJ26\\b|\\bFAB02\\b",
+   "causa": "DIAN FAJ26/FAB02: codigo de forma de pago no valido o informacion tributaria del detalle incompleta. En Simphony suele ser un mapeo faltante (TenderMediaMapping.xml / TaxMappingV2.xml) que dejo el codigo vacio.",
+   "accion": "Revisar el mapeo con el Revisor de Simphony, agregar la forma de pago o el impuesto en Resources (o la Data Extension DE_SATCOM_*) y reprocesar."
+  },
+  {
+   "pais": "EC",
+   "patron": "\\b80\\b.{0,60}CLAVE|ESTRUCTURA DE (LA )?CLAVE",
+   "causa": "SRI 80: la clave de acceso no tiene 49 digitos, no es numerica o viene vacia.",
+   "accion": "Reprocesar sin ClaveAcceso para que mySatcom la regenere con 49 digitos y digito verificador correcto.",
+   "fix": "reproceso"
+  },
+  {
+   "pais": "CR",
+   "patron": "clave.{0,40}(ya|previamente).{0,20}(recibid|registrad|existe)|consecutivo.{0,40}(duplicad|ya.{0,15}(utilizad|registrad))|numeraci[oó]n consecutiva.{0,300}ya existe en nuestras bases de datos|consecutivos? nuevos",
+   "causa": "Hacienda CR: esa clave o consecutivo ya existe en sus bases de datos (aviso oficial: la numeracion consecutiva de los comprobantes electronicos no se puede reutilizar). No se reenvia con el mismo numero: lo unico es reemitir con consecutivo nuevo.",
+   "accion": "Reemitir con consecutivo nuevo: adelantar el secuencial y volver a cargar la factura (Reemision CR, validando primero en pruebas). Si trae otro error, corregirlo antes.",
+   "no_reenviar": true
+  },
+  {
+   "pais": "CR",
+   "patron": "XAdES|llave criptogr|usuario.{0,30}ATV|PIN.{0,30}(incorrect|inv[aá]lid)",
+   "causa": "Hacienda CR: firma XAdES-EPES invalida, llave criptografica vencida o usuario/PIN de ATV incorrecto.",
+   "accion": "Renovar la llave en ATV (.p12 RSA 2048 + SHA-256) y actualizar el PIN y el usuario en el emisor de mySatcom."
+  },
+  {
+   "pais": "CR",
+   "patron": "PlazoCredito",
+   "causa": "Hacienda CR: PlazoCredito falta o no es valido; es obligatorio (entero > 0, hasta 5 digitos, en dias) con CondicionVenta 02 o 10.",
+   "accion": "Informar PlazoCredito en dias o cambiar la CondicionVenta si no es credito."
+  },
+  {
+   "pais": "CR",
+   "patron": "CondicionVentaOtros|CondicionVenta.{0,30}99",
+   "causa": "Hacienda CR: CondicionVenta 99 (otros) exige CondicionVentaOtros de 5 a 100 caracteres.",
+   "accion": "Agregar CondicionVentaOtros con la descripcion o usar la condicion que corresponde (01 contado, 02 credito...)."
+  },
+  {
+   "pais": "CR",
+   "patron": "EXONET|exoneraci[oó]n",
+   "causa": "Hacienda CR: la exoneracion no se valido en EXONET (tipo, numero de 3 a 40 caracteres, institucion o porcentaje).",
+   "accion": "Confirmar la exoneracion del cliente en EXONET y corregir el nodo de exoneracion."
+  },
+  {
+   "pais": "PA",
+   "patron": "Ubicacion|DireccionSAT|CodigoUbicacion|corregimiento",
+   "causa": "DGI Panama: falta Ubicacion/DireccionSAT (obligatoria para cliente 01 contribuyente y 03 gobierno) o el codigo no esta en el catalogo.",
+   "accion": "Informar CodigoUbicacion, Provincia, Canton y Distrito segun la tabla UBICACIONES."
+  },
+  {
+   "pais": "PA",
+   "patron": "TotalITBMS|ITBMS.{0,40}(no coincide|diferencia|descuadr)|TotalISC",
+   "causa": "DGI Panama: no cuadran el SubTotal de los detalles, TotalITBMS/TotalISC y TotalComprobante.",
+   "accion": "Revisar por item; si el desfase es de redondeo (hasta 0.50) usar TotalVenta opcional en ResumenComprobante."
+  },
+  {
+   "pais": "PA",
+   "patron": "etiqueta.{0,20}vac[ií]a|UTF-?8|caracter(es)? (no v[aá]lid|inv[aá]lid|de control)",
+   "causa": "PAC Panama: etiquetas opcionales vacias o caracteres no UTF-8 (el PAC, p. ej. Gurusoft, las rechaza).",
+   "accion": "Quitar las etiquetas opcionales vacias y dejar el texto en UTF-8 sin caracteres de control."
+  },
+  {
+   "pais": "PA",
+   "patron": "token|no homologad|ambiente.{0,30}(no|inv[aá]lid)",
+   "causa": "PAC Panama: token del PAC vencido, ambiente no homologado o certificado vencido.",
+   "accion": "Actualizar la clave del emisor y los accesos del PAC en mySatcom; no es un problema de la trama."
+  },
+  {
+   "pais": "BO",
+   "patron": "cabecera.{0,80}(invalid child element|elemento secundario).{0,200}(expected|esperad).{0,20}'usuario'",
+   "causa": "SIAT Bolivia: falta <usuario> en la cabecera. Pasa cuando el campo CAJERO de InformacionAdicional llega vacio desde Opera: el XSLT no arma <usuario> y el XSD lo exige antes de codigoDocumentoSector.",
+   "accion": "Poner el cajero en InformacionAdicional > Campo CAJERO > <Valor> (el usuario de Opera que cerro el folio) y reprocesar el INPUT en la web con el mismo numero (no llego al SIAT). Para que no se repita, revisar en Opera/FLIP que el cajero viaje en el folio."
+  },
+  {
+   "pais": "*",
+   "patron": "invalid child element '\\w+'.{0,200}(expected|esperad)",
+   "causa": "El XML no cumple el XSD: falta un elemento obligatorio (el que dice 'expected'), casi siempre porque su dato llego vacio en el requerimiento, o esta fuera de orden.",
+   "accion": "Buscar en el requerimiento el dato que alimenta el elemento esperado, llenarlo y reprocesar el INPUT con el mismo numero (no llego al ente)."
+  }
+ ]
+}

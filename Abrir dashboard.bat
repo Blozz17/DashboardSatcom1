@@ -1,0 +1,17 @@
+@echo off
+rem Abre el Centro de herramientas de SatcomLa sin dejar una consola abierta.
+rem Si falta la libreria de la interfaz (PySide6), la instala una sola vez.
+cd /d "%~dp0"
+set PY=
+where py >nul 2>&1 && set PY=py
+if "%PY%"=="" where python >nul 2>&1 && set PY=python
+if "%PY%"=="" (
+  echo No encuentro Python. Instalalo desde python.org marcando "Add python.exe to PATH".
+  pause
+  exit /b 1
+)
+%PY% -c "import PySide6" >nul 2>&1 || (
+  echo Instalando la libreria de la interfaz ^(solo la primera vez^)...
+  %PY% -m pip install --user PySide6-Essentials
+)
+if "%PY%"=="py" (start "" pyw "%~dp0satcom_dashboard.py") else (start "" pythonw "%~dp0satcom_dashboard.py")
