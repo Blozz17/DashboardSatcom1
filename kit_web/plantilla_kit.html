@@ -1,0 +1,699 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Satcom Kit · servidor del cliente</title>
+<!-- Plantilla: no se abre directo. La arma kit_web\armar_kit.py en SatcomKit.html. -->
+<style>
+:root { --canvas:#07080B; --surface:#0E1016; --surface2:#13161E; --line:#1D2128; --line2:#323A44; --alto:#E8F1FC; --ink:#D3E2F7;
+  --muted:#9BA8BE; --ayuda:#76839A; --accent:#1373E7; --accent2:#4A97F2; --accent-soft:#08172A; --cta:#E52521; --cta2:#D21F1B;
+  --ok:#B8E600; --ok-soft:#1A200A; --warn:#F5B53D; --warn-soft:#2A1D07; --bad:#F2555A; --bad-soft:#2A0E10; --dato:#7AB8FF;
+  --mono:"JetBrains Mono","Cascadia Mono",Consolas,monospace; --texto:"Inter","Segoe UI",Arial,sans-serif; }
+* { box-sizing:border-box; }
+html, body { margin:0; background:var(--canvas); color:var(--ink); font:14px/1.45 var(--texto); }
+header { display:flex; flex-wrap:wrap; align-items:center; gap:12px 20px; padding:14px 22px; border-bottom:1px solid var(--line);
+  background:linear-gradient(180deg,#0B0D12,var(--canvas)); position:sticky; top:0; z-index:5; }
+h1 { margin:0; font:600 19px/1.2 "Space Grotesk","Bahnschrift","Segoe UI",sans-serif; letter-spacing:.2px;
+  background:linear-gradient(180deg,#F4F8FF,#85BCFA); -webkit-background-clip:text; background-clip:text; color:transparent; }
+.sub { color:var(--muted); font-size:12px; }
+nav { display:flex; flex-wrap:wrap; gap:6px; margin-left:auto; }
+nav button { background:var(--surface2); color:var(--ink); border:1px solid var(--line); border-radius:8px; padding:8px 13px; cursor:pointer; font:inherit; }
+nav button:hover { border-color:var(--line2); }
+nav button.activo { background:var(--accent-soft); border-color:var(--accent); color:var(--alto); }
+main { padding:18px 22px 40px; max-width:1400px; margin:0 auto; }
+section { display:none; } section.activo { display:block; }
+.card { background:var(--surface); border:1px solid var(--line); border-radius:12px; padding:16px; margin:0 0 14px; }
+.eyebrow { font:600 11px/1 var(--mono); letter-spacing:1.2px; text-transform:uppercase; color:var(--muted); margin:0 0 10px; }
+textarea, input, select { width:100%; background:var(--surface2); color:var(--ink); border:1px solid var(--line); border-radius:8px;
+  padding:9px 11px; font:13px/1.45 var(--mono); }
+textarea { min-height:130px; resize:vertical; }
+textarea:focus, input:focus, select:focus { outline:none; border-color:var(--accent); }
+.fila { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin:10px 0; }
+.fila > * { flex:0 0 auto; width:auto; }
+.fila label { color:var(--muted); font-size:12px; }
+button.b { background:var(--surface2); color:var(--ink); border:1px solid var(--line2); border-radius:8px; padding:8px 14px; cursor:pointer; font:inherit; }
+button.b:hover { border-color:var(--accent); }
+button.principal { background:var(--cta); color:#fff; border:0; border-radius:8px; padding:9px 16px; cursor:pointer; font:600 14px var(--texto); }
+button.principal:hover { background:var(--cta2); }
+.grid2 { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+@media (max-width: 900px) { .grid2 { grid-template-columns:1fr; } nav { margin-left:0; } }
+pre, code { font-family:var(--mono); }
+pre.json { background:var(--surface2); border:1px solid var(--line); border-radius:8px; padding:12px; overflow:auto; max-height:70vh; white-space:pre-wrap; word-break:break-word; margin:0; }
+.k { color:var(--accent2); } .s { color:var(--ink); } .n { color:var(--dato); } .marca { background:var(--warn); color:#000; border-radius:2px; }
+table { width:100%; border-collapse:collapse; font-size:13px; }
+th, td { text-align:left; padding:7px 9px; border-bottom:1px solid var(--line); vertical-align:top; }
+th { color:var(--muted); font:600 11px var(--mono); text-transform:uppercase; letter-spacing:.6px; position:sticky; top:0; background:var(--surface); }
+.tabla { max-height:65vh; overflow:auto; border:1px solid var(--line); border-radius:8px; }
+.muted { color:var(--muted); } .ayuda { color:var(--ayuda); font-size:12px; }
+/* Alertas deslumbrantes: franja sólida a todo lo ancho, negrita, icono y dos pulsos (avisos_ui) */
+.franja { display:flex; gap:12px; align-items:flex-start; width:100%; padding:12px 16px; border-radius:8px; font-weight:700; margin:0 0 10px;
+  animation:pulso .55s ease-in-out 2; }
+.franja .ico { font-size:18px; line-height:1.1; }
+.franja.rojo { background:var(--bad); color:#1A0405; } .franja.ambar { background:var(--warn); color:#1E1300; } .franja.verde { background:var(--ok); color:#141A00; }
+.franja .det { font-weight:500; display:block; margin-top:3px; }
+@keyframes pulso { 0%,100% { filter:none; transform:none; } 50% { filter:brightness(1.25); transform:scale(1.008); } }
+.plan { border:1px solid var(--line); border-radius:10px; padding:12px 14px; margin:0 0 12px; background:var(--surface2); }
+.plan ol { margin:6px 0 0 18px; padding:0; } .plan li { margin:3px 0; }
+.datos { display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:4px 16px; margin:6px 0; font-size:13px; }
+.datos b { color:var(--muted); font-weight:500; }
+.pill { display:inline-block; padding:1px 8px; border-radius:20px; font:600 11px var(--mono); }
+.pill.verde { background:var(--ok-soft); color:var(--ok); } .pill.amarillo { background:var(--warn-soft); color:var(--warn); } .pill.rojo { background:var(--bad-soft); color:var(--bad); }
+footer { color:var(--ayuda); font-size:12px; padding:14px 22px 24px; border-top:1px solid var(--line); display:flex; flex-wrap:wrap; gap:8px 18px; }
+footer a { color:var(--accent2); cursor:pointer; }
+#candado { position:fixed; inset:0; background:var(--canvas); display:flex; align-items:center; justify-content:center; z-index:50; }
+#candado .card { width:min(420px,92vw); }
+</style>
+</head>
+<body>
+<div id="candado">
+  <div class="card">
+    <h1>Satcom Kit</h1>
+    <p class="muted">Escribe la clave de acceso del Centro de herramientas.</p>
+    <input id="clave" type="password" placeholder="Clave" autocomplete="off">
+    <div class="fila"><button class="principal" id="entrar">Entrar</button><span id="candado_msg" class="ayuda"></span></div>
+    <p class="ayuda">Todo corre en este navegador: no se envía nada a internet ni se instala nada.</p>
+  </div>
+</div>
+
+<header>
+  <div>
+    <h1>Satcom Kit</h1>
+    <div class="sub">Para el servidor del cliente · sin instalar nada · kit @@VERSION@@ (armado @@ARMADO@@)</div>
+  </div>
+  <nav>
+    <button data-p="brujula" class="activo">¿Qué hago con este rechazo?</button>
+    <button data-p="trama">Trama</button>
+    <button data-p="config">mySatcom.config</button>
+    <button data-p="sql">Consultas (SSMS)</button>
+  </nav>
+</header>
+
+<main>
+<!-- ================================================================== Brújula -->
+<section id="p_brujula" class="activo">
+  <div class="card">
+    <p class="eyebrow">Pega uno o varios mensajes de error (separados por una línea vacía)</p>
+    <textarea id="b_texto" placeholder="Ej.: Regla: FAD09a, Rechazo: Fecha de emisión anterior a la fecha de inicio de la autorización de numeración"></textarea>
+    <div class="fila">
+      <label>País <select id="b_pais"><option value="">Adivinar por el texto</option></select></label>
+      <label>Origen <select id="b_origen"><option value="bd">Opera / FLIP (log o BD)</option><option value="web">Web de mySatcom</option><option value="simphony">Simphony (cheque del POS)</option></select></label>
+      <label><input type="checkbox" id="b_numero" checked style="width:auto"> Ya tiene número</label>
+      <button class="principal" id="b_ir">Analizar</button>
+      <button class="b" id="b_copiar">Copiar el plan</button>
+    </div>
+  </div>
+  <div id="b_salida"></div>
+</section>
+
+<!-- ================================================================== Trama -->
+<section id="p_trama">
+  <div class="card">
+    <p class="eyebrow">Pega la columna trama de log_tramas_flip (o varias filas de SSMS), un JSON o un XML</p>
+    <textarea id="t_texto" placeholder="H4sIAAAAAAAA..."></textarea>
+    <div class="fila"><button class="principal" id="t_ir">Ver</button><input id="t_buscar" placeholder="Buscar en el JSON (sin tildes ni mayúsculas)" style="min-width:280px"><span id="t_conteo" class="ayuda"></span></div>
+  </div>
+  <div id="t_salida"></div>
+</section>
+
+<!-- ================================================================== Config -->
+<section id="p_config">
+  <div class="card">
+    <p class="eyebrow">Abre C:\MySatcom\mySatcom.config en el Bloc de notas, copia todo y pégalo aquí</p>
+    <textarea id="c_texto" placeholder="&lt;?xml version=&quot;1.0&quot;?&gt; ..."></textarea>
+    <div class="fila"><button class="principal" id="c_ir">Revisar</button><span class="ayuda">Las claves se quedan en esta página: no se muestran ni se guardan.</span></div>
+  </div>
+  <div id="c_salida"></div>
+</section>
+
+<!-- ================================================================== SQL -->
+<section id="p_sql">
+  <div class="card">
+    <p class="eyebrow">1. Elige la consulta (todas son de solo lectura) y cópiala a SSMS</p>
+    <div class="fila">
+      <select id="q_tipo"></select>
+      <label id="q_dias_l">Días <input id="q_dias" type="number" value="3" min="1" max="60" style="width:80px"></label>
+      <label id="q_valor_l">Folio / comprobante / id_apiclient <input id="q_valor" style="width:220px"></label>
+      <button class="b" id="q_copiar">Copiar consulta</button>
+    </div>
+    <pre class="json" id="q_sql"></pre>
+    <p class="ayuda" id="q_ayuda"></p>
+  </div>
+  <div class="card">
+    <p class="eyebrow">2. En SSMS: clic derecho sobre el resultado → «Copy with Headers» y pégalo aquí</p>
+    <textarea id="r_texto" placeholder="id	id_externo	numero_comprobante	fecha_in	estado	detalle"></textarea>
+    <div class="fila">
+      <label>País de estas filas <select id="r_pais"><option value="">Adivinar por el texto</option></select></label>
+      <button class="principal" id="r_ir">Analizar resultado</button>
+    </div>
+  </div>
+  <div id="r_salida"></div>
+</section>
+</main>
+
+<footer>
+  <span>Powered by: Julian Arroyave</span>
+  <span id="pie_version"></span>
+  <a id="autoprueba">Autoprueba</a>
+</footer>
+
+<script>
+"use strict";
+const D = /*@@DATOS@@*/null;
+
+// ====================================================================== utilidades
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? "" : s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const _rx = new Map(), errRx = [];
+function RX(o, extra) {
+  const f = (o.f + (extra || "")).split("").filter((c, i, a) => a.indexOf(c) === i).join("");
+  const k = o.s + "/" + f;
+  if (!_rx.has(k)) { try { _rx.set(k, new RegExp(o.s, f)); } catch (e) { errRx.push(o.s + " → " + e.message); _rx.set(k, null); } }
+  return _rx.get(k);
+}
+const hay = (o, t) => { const r = RX(o); return !!(r && t && r.test(t)); };
+function franja(color, titulo, det) {
+  const ico = { rojo: "✖", ambar: "⚠", verde: "✔" }[color];
+  return `<div class="franja ${color}"><span class="ico">${ico}</span><span>${esc(titulo)}${det ? `<span class="det">${esc(det)}</span>` : ""}</span></div>`;
+}
+function copiar(texto) {
+  if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(texto);
+  const t = document.createElement("textarea"); t.value = texto; document.body.appendChild(t); t.select();
+  document.execCommand("copy"); t.remove(); return Promise.resolve();
+}
+function quitarTildes(s) { return String(s).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase(); }
+
+// ====================================================================== brújula (misma lógica que brujula.py / pendientes.py)
+const A = { MISMO: "mismo", NUEVO: "nuevo", WEB: "web", CR: "reemision_cr", OPERA: "opera", PERFIL: "perfil_opera", NO: "no_reenviar", REVISAR: "revisar" };
+
+function paisDe(v) {
+  const t = String(v || "").toUpperCase().replace(/[^A-Z]/g, "");
+  if (t in D.paises || t === "PA") return t;
+  if (t in D.alias) return D.alias[t];
+  return t.slice(0, 2) in D.paises ? t.slice(0, 2) : "";
+}
+function paisDelTexto(t) {
+  const h = D.pistas.filter(([p, r]) => hay(r, t)).map(([p]) => p);
+  return h.length === 1 ? h[0] : "";
+}
+function crConsecutivo(msg) {                       // doctor_tramas.cr_consecutivo_usado
+  const t = String(msg || "");
+  const r = RX(D.cr_consec);
+  if (!r || !r.test(t)) return null;
+  let resto = t.replace(RX(D.cr_consec, "g"), " ").replace(/\s+/g, " ");
+  resto = resto.replace(/^[\s.,;:\-|"'\[\]{}()]+|[\s.,;:\-|"'\[\]{}()]+$/g, "");
+  return resto.replace(/[^\p{L}\p{N}_]/gu, "").length >= 12 ? resto : "";
+}
+function separar(texto) {
+  texto = String(texto || "").replace(/\r\n/g, "\n").trim();
+  if (!texto) return [];
+  const conVacia = /\n\s*\n/.test(texto);
+  let partes = conVacia ? texto.split(/\n\s*\n/) : texto.split("\n");
+  const lineas = partes.filter(x => x.trim());
+  if (lineas.length >= 2 && lineas.length <= 3 && !conVacia && lineas.some(x => crConsecutivo(x) !== null))
+    partes = [lineas.map(x => x.trim()).join("; ")];
+  const vistos = new Map();
+  for (const p of partes) { const m = p.replace(/\s+/g, " ").trim(); if (m) vistos.set(m, (vistos.get(m) || 0) + 1); }
+  return [...vistos.entries()];
+}
+function clasificar(msg) {                          // pendientes.clasificar (estado "2")
+  msg = String(msg || "");
+  if (msg) {
+    const otro = crConsecutivo(msg);
+    if (otro !== null) return otro ? ["cr_consec_otro", "Consecutivo ya usado en Hacienda y otro error", true]
+                                   : ["cr_consec_usado", "Consecutivo ya usado en Hacienda: reemitir con uno nuevo", true];
+    if (D.no_reenviar.some(r => hay(r, msg))) return ["ya_en_ente", "El ente ya lo tiene o lo está procesando", true];
+    if (D.requiere_config.some(r => hay(r, msg))) return ["config", "Configuración del emisor (firma, licencia, XSLT, secuencial)", false];
+  }
+  if (hay(D.diferencias, msg)) return ["diferencias_pago", "El total no cuadra con las formas de pago", true];
+  if (hay(D.firma_cert, msg)) return ["config", "Configuración del emisor (firma, licencia, XSLT, secuencial)", false];
+  if (hay(D.reintento, msg)) return ["reintento_auto", "En cola o reintento automático de mySatcom", false];
+  for (const [c, t, r, l] of D.causas) if (msg && hay(r, msg)) return [c, t, l];
+  if (!msg.trim()) return ["sin_mensaje", "Error sin mensaje", false];
+  return ["otro", "Otro error", false];
+}
+function causaDoctor(msg) {                         // pendientes.causa_doctor: el primero que no es genérico
+  for (const [r, c, a, f, gen] of D.mensajes) if (!gen && msg && hay(r, msg)) return [c, a, f];
+  return null;
+}
+function doctorEspecificas(msg) {                   // brujula._doctor
+  const out = [], vistos = new Set();
+  for (const [r, c, a] of D.mensajes) if (hay(r, msg) && !vistos.has(c)) { vistos.add(c); out.push([c, a]); }
+  return out.slice(0, 3);
+}
+function diferenciaPago(msg) {
+  const n = x => { const v = Math.round(parseFloat(String(x).replace(/,/g, "")) * 100) / 100; return isNaN(v) ? null : v; };
+  const m = /total de la factura\s*\(\s*\$?\s*([\d.,]+)\s*\).{0,40}?formas de pago\s*\(\s*\$?\s*([\d.,]+)\s*\)/i.exec(msg);
+  if (!m || n(m[1]) === null || n(m[2]) === null) return null;
+  const tot = n(m[1]), pag = n(m[2]); const d = /es de\s*\$?\s*([\d.,]+)/i.exec(msg);
+  const dif = d ? n(d[1]) : null;
+  return [tot, pag, dif !== null ? dif : Math.round(Math.abs(pag - tot) * 100) / 100];
+}
+function explicarDiferencias(msg, pais) {
+  const dp = diferenciaPago(msg);
+  const cifra = dp ? `El total de la factura ($${dp[0].toFixed(2)}) no cuadra con las formas de pago ($${dp[1].toFixed(2)}): diferencia $${dp[2].toFixed(2)}. `
+                   : "El total de la factura no cuadra con las formas de pago. ";
+  return cifra + "Dos posibilidades: (1) falta un cargo en Detalles (un TrxCode de Opera sin grupo: revisar el Mapa de " +
+    "buckets) y el pago está bien: se suma el cargo al detalle, NO se baja el total ni el pago; (2) el " +
+    "TotalComprobante quedó mal: TotalComprobante = TotalConImpuestos. Abrir la trama en el Doctor: dice cuál " +
+    "es y lo corrige." + (pais === "EC" ? " Ecuador: se reenvía con el MISMO secuencial." : "");
+}
+const pyB = v => v === true ? "True" : v === false ? "False" : "None";
+function reglaPais(pais, causa, llego, tn, origen) {
+  const k = [pais in D.paises || pais === "PA" ? pais : "", causa, pyB(llego), pyB(tn), origen === "web" ? "web" : "bd"].join("|");
+  return D.regla[k] || [A.REVISAR, "Revisarlo a mano."];
+}
+function pendiente(origen, msg, pais, tiene) {      // pendientes.pendiente (rama de errores de envío)
+  let [causa, titulo, llego] = clasificar(msg);
+  if (causa === "reintento_auto") { causa = "conexion"; titulo = "Sin conexión con el ente o el API (el reintento automático no lo resolvió)"; }
+  let [accion, expl] = reglaPais(pais, causa, llego, tiene, origen);
+  if (causa === "diferencias_pago") { expl = explicarDiferencias(msg, pais); titulo = "No cuadra con las formas de pago: falta un cargo en Detalles o TotalComprobante mal"; }
+  if (causa === "validacion" && (accion === A.REVISAR || accion === A.WEB)) {
+    const doc = causaDoctor(msg);
+    if (doc && (accion === A.REVISAR || !doc[2])) { titulo = doc[0].split(". ")[0].replace(/\.+$/, "") + "."; expl = doc[1]; accion = A.REVISAR; }
+  }
+  if (causa === "cr_consec_otro")
+    expl = `Corregir primero: «${crConsecutivo(msg).slice(0, 160)}». Luego adelantar el secuencial y reemitir con consecutivo nuevo (Reemisión CR, testing primero); el número viejo no se reutiliza.`;
+  return { causa, titulo_causa: titulo, llego, accion, explicacion: expl };
+}
+function analizarUno(msg, paisElegido, origen, tiene, veces) {   // brujula.analizar_uno
+  const paisAuto = !paisElegido;
+  let pais = paisDe(paisElegido) || (paisAuto ? paisDelTexto(msg) : "");
+  const p = pendiente(origen === "web" ? "web" : "bd", msg, pais, tiene);
+  let accion = p.accion;
+  if (clasificar(msg)[0] === "reintento_auto") {
+    accion = A.NO; p.causa = "reintento_auto"; p.titulo_causa = "En cola o reintento automático de mySatcom"; p.llego = false;
+    p.explicacion = `mySatcom lo tiene en cola o lo reintenta solo: no se reenvía encima. Si en ${D.horas_reintento} horas sigue igual, se reenvía con su mismo número.`;
+  }
+  let color = D.automaticas.includes(accion) ? "verde" : (accion === A.NO ? "rojo" : "amarillo");
+  let frase = D.frase[color];
+  if (accion === A.OPERA || accion === A.PERFIL) frase = "Lo hace el hotel"; else if (accion === A.CR) frase = "Va con consecutivo nuevo";
+  let herr = D.herramienta[accion] || "";
+  if (origen === "simphony" && ![A.NO, A.PERFIL, A.OPERA].includes(accion)) herr = D.simphony;
+  let especificas = doctorEspecificas(msg);
+  let pasos = [p.explicacion];
+  for (const [, acc] of especificas.slice(0, 2)) if (acc && !pasos.includes(acc)) pasos.push(acc);
+  if (origen === "simphony" && herr === D.simphony)
+    pasos.push("Abrir «Simphony: reenviar o reprocesar» con el cheque: decide si se reenvía con el mismo número o se reprocesa (ensayo y modo prueba por defecto).");
+  else if (accion in D.paso_herramienta && accion !== A.OPERA && accion !== A.PERFIL && p.causa !== "reintento_auto") pasos.push(D.paso_herramienta[accion]);
+  if (!pais) pasos.unshift("Elige el país arriba: con el país la respuesta es más precisa (cada ente tiene su regla).");
+  let gasta = { nuevo: "Sí: usa el siguiente número", reemision_cr: "Sí: consecutivo y clave nuevos", mismo: "No: mismo número", web: "No: el mismo documento" }[accion] || "—";
+  if (accion === A.REVISAR && p.causa === "validacion" && p.llego === false && tiene) gasta = "No: mismo número (no llegó al ente)";
+  if (p.causa === "diferencias_pago") gasta = pais === "EC" ? "No: mismo secuencial (Ecuador)" : "—";
+  let llego = p.llego === true ? "Sí, el ente lo rechazó" : p.llego === false ? "No llegó al ente" : "No se sabe";
+  if (p.causa === "ya_en_ente") llego = "Sí, el ente ya lo tiene";
+  let tituloAccion = D.titulo_accion[accion] || accion;
+  const otro = crConsecutivo(msg);
+  if (otro !== null) {
+    llego = "Sí, Hacienda ya tiene ese consecutivo"; especificas = [];
+    accion = A.CR; color = "amarillo"; herr = D.herramienta[A.CR]; gasta = "Sí: consecutivo y clave nuevos";
+    if (!otro) {
+      frase = "Reemitir con número nuevo"; tituloAccion = "Hacienda ya tiene ese consecutivo: reemitir con consecutivo nuevo";
+      pasos = ["Adelantar el secuencial y volver a cargar la factura (Reemisión CR, testing primero).",
+               "Nunca reenviar con el mismo número: Hacienda no reutiliza la numeración (aviso oficial)."];
+    } else {
+      frase = "Corregir primero"; tituloAccion = "Corregir el otro error y reemitir con consecutivo nuevo";
+      pasos = [`Corregir: «${otro.slice(0, 200)}».`,
+               "Luego adelantar el secuencial y reemitir con consecutivo nuevo (Reemisión CR, testing primero). El número viejo no se reutiliza."];
+    }
+    pais = pais || "CR";
+  }
+  return { mensaje: msg, veces, pais, pais_nombre: D.nombre_pais[pais] || "país sin identificar", pais_auto: paisAuto && !!pais,
+           causa: p.causa, titulo_causa: p.titulo_causa, especificas, accion, titulo_accion: tituloAccion, color, frase,
+           gasta_numero: gasta, llego, pasos, herramienta: herr, para_cliente: D.para_cliente[p.causa + "|" + pais] || "" };
+}
+function analizar(texto, pais, origen, tiene) { return separar(texto).map(([m, n]) => analizarUno(m, pais, origen, tiene, n)); }
+const COLOR_FRANJA = { verde: "verde", amarillo: "ambar", rojo: "rojo" };
+function resumen(planes) {
+  if (!planes.length) return "Pega un mensaje de error para empezar.";
+  const c = { verde: 0, amarillo: 0, rojo: 0 }; planes.forEach(p => c[p.color] += p.veces);
+  const tot = c.verde + c.amarillo + c.rojo, partes = [];
+  if (c.verde) partes.push(`${c.verde} se reenvía${c.verde !== 1 ? "n" : ""} ya`);
+  if (c.amarillo) partes.push(c.amarillo !== 1 ? `${c.amarillo} piden corregir algo primero` : "1 pide corregir algo primero");
+  if (c.rojo) partes.push(`${c.rojo} NO se reenvía${c.rojo !== 1 ? "n" : ""}`);
+  return `${tot} mensaje${tot !== 1 ? "s" : ""}: ${partes.join(", ")}.`;
+}
+function textoPlan(planes) {
+  const L = [resumen(planes), ""];
+  planes.forEach((p, i) => {
+    L.push(`${i + 1}) [${p.frase.toUpperCase()}] ${p.titulo_accion}${p.veces > 1 ? ` (x${p.veces})` : ""}`);
+    L.push(`   Mensaje: ${p.mensaje.slice(0, 220)}`);
+    L.push(`   País: ${p.pais_nombre}${p.pais_auto ? " (por el texto)" : ""} · Causa: ${p.titulo_causa} · ¿Llegó al ente? ${p.llego} · ¿Número nuevo? ${p.gasta_numero}`);
+    p.especificas.forEach(([c]) => L.push(`   Detalle: ${c}`));
+    p.pasos.forEach((s, k) => L.push(`   Paso ${k + 1}: ${s}`));
+    if (p.para_cliente) L.push(`   Para el cliente: ${p.para_cliente}`);
+    L.push("");
+  });
+  return L.join("\n").trimEnd() + "\n";
+}
+function htmlPlan(p) {
+  return `<div class="plan">${franja(COLOR_FRANJA[p.color], p.frase.toUpperCase() + " · " + p.titulo_accion + (p.veces > 1 ? ` (x${p.veces})` : ""))}
+    <div class="muted">${esc(p.mensaje.slice(0, 400))}</div>
+    <div class="datos"><span><b>País</b> ${esc(p.pais_nombre)}${p.pais_auto ? " (por el texto)" : ""}</span><span><b>Causa</b> ${esc(p.titulo_causa)}</span>
+      <span><b>¿Llegó al ente?</b> ${esc(p.llego)}</span><span><b>¿Número nuevo?</b> ${esc(p.gasta_numero)}</span>
+      ${p.herramienta ? `<span><b>En el Centro</b> ${esc(p.herramienta)}</span>` : ""}</div>
+    ${p.especificas.map(([c]) => `<div class="ayuda">Detalle: ${esc(c)}</div>`).join("")}
+    <ol>${p.pasos.map(s => `<li>${esc(s)}</li>`).join("")}</ol>
+    ${p.para_cliente ? `<div class="ayuda" style="margin-top:6px">Para el cliente: ${esc(p.para_cliente)}</div>` : ""}</div>`;
+}
+let ultimoPlan = [];
+function correrBrujula() {
+  ultimoPlan = analizar($("b_texto").value, $("b_pais").value, $("b_origen").value, $("b_numero").checked);
+  const c = { verde: 0, amarillo: 0, rojo: 0 }; ultimoPlan.forEach(p => c[p.color] += p.veces);
+  const color = c.rojo ? "rojo" : c.amarillo ? "ambar" : "verde";
+  $("b_salida").innerHTML = ultimoPlan.length ? franja(color, resumen(ultimoPlan)) + ultimoPlan.map(htmlPlan).join("") : franja("ambar", "Pega un mensaje de error para empezar.");
+}
+
+// ====================================================================== trama (código de desofuscador.html)
+/*@@DESOFUSCAR@@*/
+
+function pintarJSON(texto, buscar) {
+  let html = esc(texto).replace(/(&quot;(?:\\.|[^&\\]|&(?!quot;))*?&quot;)(\s*:)?|(-?\b\d+(?:\.\d+)?\b)/g,
+    (m, s, dos, n) => s ? `<span class="${dos ? "k" : "s"}">${s}</span>${dos || ""}` : `<span class="n">${n}</span>`);
+  let total = 0;
+  if (buscar) {
+    const q = quitarTildes(buscar);
+    html = html.replace(/>([^<]+)</g, (m, txt) => {
+      const plano = quitarTildes(txt); if (!plano.includes(q)) return m;
+      let out = "", i = 0, j;
+      while ((j = plano.indexOf(q, i)) >= 0) { out += txt.slice(i, j) + `<span class="marca">${txt.slice(j, j + q.length)}</span>`; i = j + q.length; total++; }
+      return ">" + out + txt.slice(i) + "<";
+    });
+  }
+  return [html, total];
+}
+let tramas = [];
+async function correrTrama() {
+  const texto = $("t_texto").value.trim(); tramas = [];
+  if (!texto) { $("t_salida").innerHTML = franja("ambar", "Pega una trama para empezar."); return; }
+  const piezas = /^\s*[\[{<]/.test(texto) ? [texto] : (texto.match(RE_B64) || []);
+  if (!piezas.length) { $("t_salida").innerHTML = franja("rojo", "No encuentro una trama", "Debe ser Base64 (la columna trama de log_tramas_flip), un JSON o un XML."); return; }
+  for (const b of piezas) {
+    try {
+      let t = /^\s*[\[{<]/.test(b) ? b : await desofuscar(b);
+      try { t = JSON.stringify(JSON.parse(t), null, 2); } catch (e) { /* XML u otro texto: tal cual */ }
+      tramas.push({ ok: true, texto: t });
+    } catch (e) { tramas.push({ ok: false, texto: e.message }); }
+  }
+  pintarTramas();
+}
+function pintarTramas() {
+  const q = $("t_buscar").value.trim(); let total = 0;
+  const partes = tramas.map((t, i) => {
+    if (!t.ok) return `<div class="card">${franja("rojo", `Trama ${i + 1}: no se pudo leer`, t.texto)}</div>`;
+    let cab = ""; try { const js = JSON.parse(t.texto); const di = js.DocumentInfo || {}, fh = (js.FolioInfo || {}).FolioHeaderInfo || {};
+      cab = [["Hotel", di.HotelCode], ["BillNo", di.BillNo || fh.BillNo], ["País", di.CountryCode], ["Folio", fh.FolioNo], ["Fiscal", di.FiscalFolioId || fh.FiscalBillNo]]
+        .filter(x => x[1] != null && x[1] !== "").map(([k, v]) => `<span><b>${k}</b> ${esc(v)}</span>`).join(""); } catch (e) {}
+    const [html, n] = pintarJSON(t.texto, q); total += n;
+    return `<div class="card"><p class="eyebrow">Trama ${i + 1}</p>${cab ? `<div class="datos">${cab}</div>` : ""}
+      <div class="fila"><button class="b" data-copiar="${i}">Copiar</button></div><pre class="json">${html}</pre></div>`;
+  });
+  $("t_salida").innerHTML = (tramas.length > 1 ? franja("verde", `${tramas.filter(t => t.ok).length} de ${tramas.length} tramas leídas`) : "") + partes.join("");
+  $("t_conteo").textContent = q ? `${total} coincidencia${total !== 1 ? "s" : ""}` : "";
+  document.querySelectorAll("[data-copiar]").forEach(b => b.onclick = () => copiar(tramas[+b.dataset.copiar].texto).then(() => b.textContent = "Copiado"));
+}
+
+// ====================================================================== mySatcom.config (diagnostico_mysatcom + satcom_core)
+function desofuscarClave(v) {                       // satcom_core.desofuscar (ClsString)
+  v = String(v || "").trim();
+  let d;
+  try { if (!/^[A-Za-z0-9+/]+={0,2}$/.test(v)) return v; d = new TextDecoder("utf-8", { fatal: true }).decode(b64aBytes(v)); } catch (e) { return v; }
+  if (d.length >= 2 && d.length % 2 === 0 && [...d].every((c, i) => i % 2 === 0 || c === "0" || c === "1")) return [...d].filter((c, i) => i % 2 === 0).join("");
+  return v;
+}
+function parsearCadena(t) {                         // satcom_core.parsear_cadena
+  const p = {};
+  String(t || "").split(";").forEach(x => { const i = x.indexOf("="); if (i > 0) p[x.slice(0, i).trim().toLowerCase()] = x.slice(i + 1).trim(); });
+  const sec = (p["integrated security"] || p["trusted_connection"] || "").toLowerCase();
+  return { servidor: p["server"] || p["data source"] || "", base: p["initial catalog"] || p["database"] || "", usuario: p["user id"] || p["uid"] || "",
+           tiene_clave: !!(p["password"] || p["pwd"]), win_auth: ["true", "yes", "sspi"].includes(sec) };
+}
+function correrConfig() {
+  const texto = $("c_texto").value.trim(), out = [];
+  if (!texto) { $("c_salida").innerHTML = franja("ambar", "Pega el contenido del mySatcom.config."); return; }
+  const doc = new DOMParser().parseFromString(texto, "application/xml");
+  if (doc.querySelector("parsererror")) { $("c_salida").innerHTML = franja("rojo", "El texto no es un XML válido", "Copia el archivo completo, desde <?xml hasta el final."); return; }
+  const llaves = [...doc.getElementsByTagName("myKey")].map(k => {
+    const g = n => ((k.getElementsByTagName(n)[0] || {}).textContent || "").trim();
+    return { nombre: g("Nombre"), valor: g("Valor"), enc: g("Encriptado").toLowerCase() === "true" };
+  }).filter(k => k.nombre);
+  const por = {}; llaves.forEach(k => (por[k.nombre] = por[k.nombre] || []).push(k));
+  const avisos = [];
+  const repetidas = Object.keys(por).filter(n => por[n].length > 1);
+  if (repetidas.length) avisos.push(["ambar", "Llaves repetidas: " + repetidas.join(", "), "mySatcom usa la última; revisar cuál es la buena."]);
+  const faltan = D.llaves_config.filter(([n, , ex]) => ex === "si" && !(por[n] && por[n].some(k => k.valor)));
+  if (faltan.length) avisos.push(["ambar", `Faltan ${faltan.length} llave(s) obligatoria(s)`, faltan.map(f => `${f[0]} (${f[3]})`).join(" · ") + ". En configs clásicos (sin Rabbit/Redis/Seq) algunas no aplican."]);
+  const amb = ((por.AmbientePruebas || []).slice(-1)[0] || {}).valor || "";
+  if (amb.toLowerCase() === "true") avisos.push(["rojo", "AmbientePruebas = true", "En producción va false: con true los comprobantes van a los servicios de prueba del ente."]);
+  const conns = D.conexiones.filter(n => por[n]).map(n => { const k = por[n].slice(-1)[0]; return [n, k.enc ? null : parsearCadena(k.valor), k.enc]; });
+  const srvs = [...new Set(conns.filter(c => c[1]).map(c => c[1].servidor.toLowerCase()))];
+  if (srvs.length > 1) avisos.push(["ambar", "Las cadenas de conexión apuntan a servidores distintos", srvs.join(" · ")]);
+  if (!avisos.length) avisos.push(["verde", "Config sin problemas a la vista", `${llaves.length} llaves leídas.`]);
+  out.push(avisos.map(a => franja(...a)).join(""));
+  const api = { url: ((por.ApiClientUrl || por.ApiUrl || []).slice(-1)[0] || {}).valor || "",
+                usuario: desofuscarClave(((por.UsuarioAPI || []).slice(-1)[0] || {}).valor), clave: ((por.ClaveAPI || []).slice(-1)[0] || {}).valor };
+  out.push(`<div class="grid2"><div class="card"><p class="eyebrow">Conexión a la base</p>${conns.map(([n, c, enc]) => enc
+      ? `<div><b>${n}</b>: encriptada (escribir servidor y usuario a mano)</div>`
+      : `<div class="datos"><span><b>${n}</b></span><span><b>Servidor</b> ${esc(c.servidor)}</span><span><b>Base</b> ${esc(c.base)}</span><span><b>Acceso</b> ${c.win_auth ? "Windows" : "SQL: " + esc(c.usuario) + (c.tiene_clave ? " (trae clave, oculta)" : "")}</span></div>`).join("") || "<div class='muted'>Sin cadenas de conexión.</div>"}</div>
+    <div class="card"><p class="eyebrow">API</p><div class="datos"><span><b>URL</b> ${esc(api.url) || "—"}</span><span><b>Usuario API</b> ${esc(api.usuario) || "—"}</span>
+      <span><b>Clave API</b> ${api.clave ? "(trae clave, oculta)" : "—"}</span></div>
+      <p class="ayuda">El usuario es login&amp;NEMONICO: el API usa el emisor de ese usuario.</p></div></div>`);
+  out.push(`<div class="card"><p class="eyebrow">Llaves (${llaves.length})</p><div class="tabla"><table><tr><th>Llave</th><th>Valor</th><th>Para qué</th></tr>${llaves.map(k => {
+    const info = D.llaves_config.find(x => x[0] === k.nombre);
+    const sensible = /password|clave|pwd|secret|token/i.test(k.nombre) || /password=|pwd=/i.test(k.valor);
+    const val = sensible ? "(oculto)" : (k.enc ? "(encriptado)" : k.valor);
+    return `<tr><td>${esc(k.nombre)}</td><td><code>${esc(String(val).slice(0, 160))}</code></td><td class="muted">${esc(info ? info[3] : "")}</td></tr>`;
+  }).join("")}</table></div></div>`);
+  $("c_salida").innerHTML = out.join("");
+}
+
+// ====================================================================== consultas SSMS (solo lectura, ASCII)
+const LIMPIO = c => `LEFT(REPLACE(REPLACE(REPLACE(CAST(${c} AS nvarchar(max)), CHAR(13), ' '), CHAR(10), ' '), CHAR(9), ' '), 600)`;
+const CONSULTAS = {
+  errores: { nombre: "Opera/FLIP: errores y pendientes de log_tramas_flip", dias: true, valor: false, analiza: "brujula_bd",
+    ayuda: "Trae los intentos sin estado 1 de los ultimos dias que despues no quedaron bien. La pagina dice que hacer con cada uno.",
+    sql: v => `-- Satcom Kit: errores y pendientes de FLIP (solo lectura)
+SET NOCOUNT ON;
+SELECT TOP (500) a.id, a.id_externo, a.numero_comprobante, CONVERT(varchar(19), a.fecha_in, 120) AS fecha_in,
+       CAST(a.estado AS varchar(10)) AS estado, ${LIMPIO("a.detalle_proceso")} AS detalle
+FROM sat_logging.dbo.log_tramas_flip a WITH (NOLOCK)
+WHERE a.fecha_in >= DATEADD(day, -${v.dias}, GETDATE())
+  AND (a.estado IS NULL OR CAST(a.estado AS varchar(10)) <> '1')
+  AND NOT EXISTS (SELECT 1 FROM sat_logging.dbo.log_tramas_flip b WITH (NOLOCK)
+                  WHERE b.id_externo = a.id_externo AND CAST(b.estado AS varchar(10)) = '1' AND b.fecha_in >= a.fecha_in)
+ORDER BY a.fecha_in DESC;` },
+  folio: { nombre: "Opera/FLIP: buscar un folio (con la trama)", dias: false, valor: true, analiza: "brujula_bd",
+    ayuda: "Busca por id_externo, id_apiclient o el final del numero de comprobante. Pega el resultado y usa \u00abVer trama\u00bb en cada fila.",
+    sql: v => `-- Satcom Kit: buscar folio (solo lectura)
+SET NOCOUNT ON;
+DECLARE @b nvarchar(100) = N'${v.valor}';
+SELECT TOP (50) id, id_externo, id_apiclient, numero_comprobante, CONVERT(varchar(19), fecha_in, 120) AS fecha_in,
+       CAST(estado AS varchar(10)) AS estado, ${LIMPIO("detalle_proceso")} AS detalle, trama
+FROM sat_logging.dbo.log_tramas_flip WITH (NOLOCK)
+WHERE CAST(id_externo AS nvarchar(100)) = @b OR CAST(id_apiclient AS nvarchar(100)) = @b
+   OR numero_comprobante LIKE N'%' + @b
+ORDER BY fecha_in DESC;` },
+  simphony: { nombre: "Simphony: TRANSACCION_FE en error (1) o pendiente (-1)", dias: false, valor: false, analiza: "brujula_simphony",
+    ayuda: "Lee fiscalDB del Api Integraciones. Error = 1, pendiente = -1.",
+    sql: () => `-- Satcom Kit: Simphony en error o pendiente (solo lectura)
+SET NOCOUNT ON;
+SELECT TOP (300) TF_NUM, TF_CHECK_NUM, TF_TIPO_DOCUMENTO, TF_NUMERO_DOCUMENTO, TF_ESTABLECIMIENTO, TF_PUNTO,
+       TF_ESTADO, TF_NUMERO_REPROCESOS, ${LIMPIO("TF_PAYLOAD_RESPONSE")} AS detalle
+FROM fiscalDB.dbo.TRANSACCION_FE WITH (NOLOCK)
+WHERE TF_ESTADO IN (1, -1)
+ORDER BY TF_NUM DESC;` },
+  secuenciales: { nombre: "Secuenciales de mySatcom (sc_emision_documento)", dias: false, valor: false, analiza: "tabla",
+    ayuda: "Solo para ver: el nombre de la columna del numero cambia segun la version (ed_num_siguiente o ed_secuencial_actual).",
+    sql: () => `-- Satcom Kit: secuenciales (solo lectura)
+SET NOCOUNT ON;
+SELECT * FROM sat_catalogo.dbo.sc_emision_documento WITH (NOLOCK);` },
+  firma: { nombre: "Firma electronica (.p12): cuando vence", dias: false, valor: false, analiza: "firma",
+    ayuda: "Solo lee la fecha de vencimiento: nunca la firma ni su clave. La columna cambia segun la version (fe_fecha_expiracion o fe_fecha_vigencia_firma): la consulta busca cual hay.",
+    sql: () => `-- Satcom Kit: vencimiento de la firma (solo lectura)
+SET NOCOUNT ON;
+DECLARE @c sysname = (SELECT TOP (1) name FROM sat_catalogo.sys.columns
+                      WHERE object_id = OBJECT_ID('sat_catalogo.dbo.sc_firma_emisor')
+                        AND (name LIKE '%expira%' OR name LIKE '%vigencia%' OR name LIKE '%vence%')
+                      ORDER BY CASE WHEN name LIKE '%expira%' THEN 0 ELSE 1 END);
+DECLARE @s nvarchar(max) = N'SELECT fe_id_emisor, N''' + REPLACE(@c, N'''', N'''''') + N''' AS columna, CONVERT(varchar(10), '
+    + QUOTENAME(@c) + N', 120) AS vence, DATEDIFF(day, GETDATE(), ' + QUOTENAME(@c) + N') AS dias'
+    + N' FROM sat_catalogo.dbo.sc_firma_emisor WITH (NOLOCK) ORDER BY 4;';
+IF @c IS NULL
+    SELECT 'No encontre la columna de vencimiento en sc_firma_emisor' AS aviso;
+ELSE
+    EXEC sp_executesql @s;` },
+  bases: { nombre: "Peso de las bases (SQL Express: tope 10 GB por base)", dias: false, valor: false, analiza: "bases",
+    ayuda: "El tope de SQL Express cuenta solo los datos (no el log).",
+    sql: () => `-- Satcom Kit: peso de las bases (solo lectura)
+SET NOCOUNT ON;
+SELECT DB_NAME(database_id) AS base,
+       CAST(SUM(CASE WHEN type = 0 THEN size ELSE 0 END) * 8 / 1024.0 AS decimal(12,1)) AS datos_mb,
+       CAST(SUM(CASE WHEN type = 1 THEN size ELSE 0 END) * 8 / 1024.0 AS decimal(12,1)) AS log_mb,
+       CAST(SERVERPROPERTY('Edition') AS nvarchar(128)) AS edicion
+FROM sys.master_files
+GROUP BY database_id
+ORDER BY 2 DESC;` },
+};
+function valoresConsulta() {
+  const dias = Math.min(60, Math.max(1, parseInt($("q_dias").value, 10) || 3));
+  const valor = $("q_valor").value.replace(/[^A-Za-z0-9_\-]/g, "").slice(0, 60);
+  return { dias, valor };
+}
+function pintarConsulta() {
+  const q = CONSULTAS[$("q_tipo").value], v = valoresConsulta();
+  $("q_dias_l").style.display = q.dias ? "" : "none"; $("q_valor_l").style.display = q.valor ? "" : "none";
+  $("q_sql").textContent = q.valor && !v.valor ? "-- Escribe el folio, comprobante o id_apiclient arriba." : q.sql(v);
+  $("q_ayuda").textContent = q.ayuda;
+}
+function leerTSV(texto) {
+  const lineas = texto.replace(/\r\n/g, "\n").split("\n").filter(l => l.trim());
+  if (!lineas.length) return { cols: [], filas: [] };
+  const cols = lineas[0].split("\t").map(c => c.trim());
+  return { cols, filas: lineas.slice(1).map(l => { const v = l.split("\t"); const o = {}; cols.forEach((c, i) => o[c.toLowerCase()] = (v[i] || "").trim()); return o; }) };
+}
+function tablaHTML(cols, filas, extra) {
+  return `<div class="tabla"><table><tr>${extra ? "<th>Qué hacer</th>" : ""}${cols.map(c => `<th>${esc(c)}</th>`).join("")}</tr>${filas.map((f, i) =>
+    `<tr>${extra ? `<td>${extra(f, i)}</td>` : ""}${cols.map(c => { const v = f[c.toLowerCase()] || ""; return `<td>${c.toLowerCase() === "trama" ? (v ? `<button class="b" data-trama="${i}">Ver trama</button>` : "") : esc(v.slice(0, 300))}</td>`; }).join("")}</tr>`).join("")}</table></div>`;
+}
+function correrResultado() {
+  const { cols, filas } = leerTSV($("r_texto").value), q = CONSULTAS[$("q_tipo").value];
+  if (!filas.length) { $("r_salida").innerHTML = franja("ambar", "No hay filas", "En SSMS usa «Copy with Headers» para que venga la fila de títulos."); return; }
+  const out = [];
+  let extra = null;
+  if (q.analiza.startsWith("brujula")) {
+    const origen = q.analiza === "brujula_simphony" ? "simphony" : "bd", pais = $("r_pais").value;
+    const planes = filas.map(f => analizarUno((f.detalle || "").trim(), pais, origen, !!(f.numero_comprobante || f.tf_numero_documento || origen === "simphony"), 1));
+    const grupos = new Map(); planes.forEach(p => { const k = p.frase + " · " + p.titulo_accion; grupos.set(k, (grupos.get(k) || { p, n: 0 })); grupos.get(k).n++; });
+    out.push(franja(planes.some(p => p.color === "rojo") ? "rojo" : planes.some(p => p.color === "amarillo") ? "ambar" : "verde", resumen(planes)));
+    out.push(`<div class="card"><p class="eyebrow">Qué hacer, agrupado</p>${[...grupos.values()].map(({ p, n }) => `<div style="margin:4px 0"><span class="pill ${p.color}">${n}</span> ${esc(p.frase)} · ${esc(p.titulo_accion)} <span class="muted">— ${esc(p.titulo_causa)}</span></div>`).join("")}</div>`);
+    extra = (f, i) => `<span class="pill ${planes[i].color}">${esc(planes[i].frase)}</span><div class="ayuda">${esc(planes[i].titulo_causa)}</div>`;
+  } else if (q.analiza === "firma") {
+    const malas = filas.filter(f => +f.dias < 0), pronto = filas.filter(f => +f.dias >= 0 && +f.dias <= 30);
+    out.push(malas.length ? franja("rojo", `${malas.length} firma(s) VENCIDA(S)`, "Actualizar el .p12 del emisor: sin firma no se emite.")
+           : pronto.length ? franja("ambar", `${pronto.length} firma(s) vencen en 30 días o menos`, "Pedir al cliente el .p12 nuevo con tiempo.")
+           : franja("verde", "Ninguna firma vence en los próximos 30 días"));
+  } else if (q.analiza === "bases") {
+    const exp = filas.some(f => /express/i.test(f.edicion || ""));
+    const max = Math.max(...filas.map(f => parseFloat(f.datos_mb) || 0));
+    out.push(!exp ? franja("verde", "No es SQL Express: no aplica el tope de 10 GB", `Base más grande: ${(max / 1024).toFixed(1)} GB de datos.`)
+           : max > 9500 ? franja("rojo", "Una base está por llegar al tope de 10 GB de SQL Express", `${(max / 1024).toFixed(2)} GB de datos.`)
+           : max > 8000 ? franja("ambar", "Una base pasa de 8 GB (tope de SQL Express: 10 GB)", `${(max / 1024).toFixed(2)} GB de datos.`)
+           : franja("verde", "Las bases están lejos del tope de SQL Express", `La más grande: ${(max / 1024).toFixed(2)} GB de datos.`));
+  } else out.push(franja("verde", `${filas.length} fila(s) leídas`));
+  out.push(`<div class="card">${tablaHTML(cols, filas, extra)}</div>`);
+  $("r_salida").innerHTML = out.join("");
+  document.querySelectorAll("[data-trama]").forEach(b => b.onclick = () => { $("t_texto").value = filas[+b.dataset.trama].trama; ir("trama"); correrTrama(); });
+}
+
+// ====================================================================== autoprueba (contra la brújula de Python)
+function autoprueba() {
+  const fallas = [];
+  const todas = [...D.pistas.map(x => x[1]), ...D.causas.map(x => x[2]), D.reintento, D.diferencias, D.firma_cert, D.cr_consec,
+                 ...D.mensajes.map(x => x[0]), ...D.no_reenviar, ...D.requiere_config];
+  todas.forEach(o => RX(o));
+  errRx.forEach(e => fallas.push("Patrón que este navegador no entiende: " + e));
+  D.pruebas.forEach(({ entrada: [m, pais, origen, tiene], esperado: e }) => {
+    const p = analizarUno(m, pais, origen, tiene, 1);
+    const obt = { pais: p.pais, causa: p.causa, titulo_causa: p.titulo_causa, accion: p.accion, titulo_accion: p.titulo_accion, color: p.color,
+                  frase: p.frase, gasta_numero: p.gasta_numero, llego: p.llego, pasos: p.pasos, para_cliente: p.para_cliente,
+                  especificas: p.especificas.map(x => x[0]), herramienta: p.herramienta };
+    for (const k of Object.keys(e)) if (JSON.stringify(e[k]) !== JSON.stringify(obt[k]))
+      fallas.push(`«${m.slice(0, 50)}…» ${k}: Python=${JSON.stringify(e[k]).slice(0, 140)} / página=${JSON.stringify(obt[k]).slice(0, 140)}`);
+  });
+  return { casos: D.pruebas.length, patrones: todas.length, fallas };
+}
+
+// ====================================================================== arranque
+function ir(p) {
+  document.querySelectorAll("nav button").forEach(b => b.classList.toggle("activo", b.dataset.p === p));
+  document.querySelectorAll("main section").forEach(s => s.classList.toggle("activo", s.id === "p_" + p));
+}
+function iniciar() {
+  document.querySelectorAll("nav button").forEach(b => b.onclick = () => ir(b.dataset.p));
+  for (const sel of ["b_pais", "r_pais"]) Object.entries(D.nombre_pais).forEach(([k, v]) => $(sel).insertAdjacentHTML("beforeend", `<option value="${k}">${esc(v)}</option>`));
+  Object.entries(CONSULTAS).forEach(([k, q]) => $("q_tipo").insertAdjacentHTML("beforeend", `<option value="${k}">${esc(q.nombre)}</option>`));
+  $("b_ir").onclick = correrBrujula;
+  $("b_copiar").onclick = () => copiar(textoPlan(ultimoPlan)).then(() => $("b_copiar").textContent = "Copiado");
+  $("t_ir").onclick = correrTrama; $("t_buscar").oninput = () => tramas.length && pintarTramas();
+  $("c_ir").onclick = correrConfig;
+  ["q_tipo", "q_dias", "q_valor"].forEach(id => $(id).oninput = pintarConsulta); $("q_tipo").onchange = pintarConsulta;
+  $("q_copiar").onclick = () => copiar($("q_sql").textContent).then(() => $("q_copiar").textContent = "Copiada");
+  $("r_ir").onclick = correrResultado;
+  pintarConsulta();
+  $("pie_version").textContent = `Kit ${D.kit} · brújula ${D.versiones.brujula} · Pendientes ${D.versiones.pendientes} · Doctor ${D.versiones.doctor}`;
+  $("autoprueba").onclick = () => { const r = autoprueba(); ir("brujula");
+    $("b_salida").innerHTML = r.fallas.length ? franja("rojo", `Autoprueba: ${r.fallas.length} diferencia(s) con Python`, r.fallas.join("  |  "))
+                                             : franja("verde", `Autoprueba OK: ${r.casos} casos iguales a la brújula de Python, ${r.patrones} patrones válidos`); };
+}
+
+// ---- clave de acceso (misma huella PBKDF2 que satcom_theme; la clave nunca está aquí)
+// Respaldo en JS puro (SHA-256 / HMAC / PBKDF2) para navegadores que no dan crypto.subtle (p. ej. archivo abierto
+// fuera de un contexto seguro). Tarda unos segundos más, el resultado es el mismo.
+const SHA = (() => {
+  const K = new Uint32Array([0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,
+    0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,
+    0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,
+    0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,
+    0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,
+    0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2]);
+  const W = new Uint32Array(64);
+  function bloque(H, m, o) {
+    for (let i = 0; i < 16; i++) W[i] = (m[o + 4 * i] << 24) | (m[o + 4 * i + 1] << 16) | (m[o + 4 * i + 2] << 8) | m[o + 4 * i + 3];
+    for (let i = 16; i < 64; i++) {
+      const a = W[i - 15], b = W[i - 2];
+      W[i] = (((a >>> 7) | (a << 25)) ^ ((a >>> 18) | (a << 14)) ^ (a >>> 3)) + (((b >>> 17) | (b << 15)) ^ ((b >>> 19) | (b << 13)) ^ (b >>> 10)) + W[i - 7] + W[i - 16];
+    }
+    let [a, b, c, d, e, f, g, h] = H;
+    for (let i = 0; i < 64; i++) {
+      const t1 = (h + (((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7))) + ((e & f) ^ (~e & g)) + K[i] + W[i]) | 0;
+      const t2 = ((((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10))) + ((a & b) ^ (a & c) ^ (b & c))) | 0;
+      h = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b; b = a; a = (t1 + t2) | 0;
+    }
+    H[0] += a; H[1] += b; H[2] += c; H[3] += d; H[4] += e; H[5] += f; H[6] += g; H[7] += h;
+  }
+  function sha256(m) {
+    const n = m.length, tot = ((n + 9 + 63) >> 6) << 6, b = new Uint8Array(tot);
+    b.set(m); b[n] = 0x80; const bits = n * 8; b[tot - 4] = bits >>> 24; b[tot - 3] = bits >>> 16; b[tot - 2] = bits >>> 8; b[tot - 1] = bits;
+    b[tot - 5] = Math.floor(bits / 2 ** 32);
+    const H = new Uint32Array([0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19]);
+    for (let o = 0; o < tot; o += 64) bloque(H, b, o);
+    const out = new Uint8Array(32); for (let i = 0; i < 8; i++) { out[4 * i] = H[i] >>> 24; out[4 * i + 1] = H[i] >>> 16; out[4 * i + 2] = H[i] >>> 8; out[4 * i + 3] = H[i]; }
+    return out;
+  }
+  function pbkdf2(clave, sal, vueltas) {             // un solo bloque de 32 bytes (dkLen = 32)
+    let k = clave.length > 64 ? sha256(clave) : clave; const kk = new Uint8Array(64); kk.set(k);
+    const ipad = kk.map(x => x ^ 0x36), opad = kk.map(x => x ^ 0x5c);
+    const hmac = m => { const i = new Uint8Array(64 + m.length); i.set(ipad); i.set(m, 64); const o = new Uint8Array(96); o.set(opad); o.set(sha256(i), 64); return sha256(o); };
+    const s1 = new Uint8Array(sal.length + 4); s1.set(sal); s1[sal.length + 3] = 1;
+    let u = hmac(s1); const t = u.slice();
+    for (let i = 1; i < vueltas; i++) { u = hmac(u); for (let j = 0; j < 32; j++) t[j] ^= u[j]; }
+    return t;
+  }
+  return { sha256, pbkdf2 };
+})();
+const hex = b => [...b].map(x => x.toString(16).padStart(2, "0")).join("");
+async function claveOk(texto) {
+  const sal = new Uint8Array(D.acceso.sal.match(/../g).map(h => parseInt(h, 16))), pw = new TextEncoder().encode(texto);
+  if (window.crypto && crypto.subtle) {
+    const k = await crypto.subtle.importKey("raw", pw, "PBKDF2", false, ["deriveBits"]);
+    const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: sal, iterations: D.acceso.vueltas }, k, 256);
+    return hex(new Uint8Array(bits)) === D.acceso.huella;
+  }
+  await new Promise(r => setTimeout(r, 30));          // que alcance a pintar «Revisando…»
+  return hex(SHA.pbkdf2(pw, sal, D.acceso.vueltas)) === D.acceso.huella;
+}
+let intentos = 0;
+async function entrar() {
+  const msg = $("candado_msg"); msg.textContent = "Revisando…";
+  try {
+    if (await claveOk($("clave").value)) { sessionStorage.setItem("satcom_kit", "1"); $("candado").remove(); return; }
+    intentos++; msg.textContent = `Clave incorrecta (${intentos}).`;
+    if (intentos >= 5) { $("entrar").disabled = true; setTimeout(() => { $("entrar").disabled = false; intentos = 0; }, 30000); msg.textContent = "Espera 30 s."; }
+  } catch (e) { msg.textContent = e.message; }
+}
+iniciar();
+if (sessionStorage.getItem("satcom_kit") === "1") $("candado").remove();
+else { $("entrar").onclick = entrar; $("clave").onkeydown = e => e.key === "Enter" && entrar(); $("clave").focus(); }
+</script>
+</body>
+</html>

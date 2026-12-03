@@ -1,0 +1,38 @@
+SATCOM KIT (prototipo 0.1, 03/12/2026) - para trabajar en el servidor del cliente sin instalar nada
+================================================================================================
+
+QUE ES
+  Un solo archivo, SatcomKit.html. Se abre con doble clic en Edge o Chrome. No instala nada, no
+  necesita internet, no ejecuta nada en el servidor y no envia datos a ningun lado: todo corre
+  dentro del navegador. Pide la misma clave del Centro de herramientas.
+
+COMO LLEVARLO AL SERVIDOR (Zoho WorkDrive)
+  1. Sube SatcomKit.html y SHA256.txt a la carpeta de equipo de WorkDrive.
+  2. Comparte el enlace con contrasena y fecha de vencimiento.
+  3. En el servidor del cliente: abre el enlace en el navegador, DESCARGA el archivo
+     (la vista previa de WorkDrive no ejecuta la pagina) y abrelo con doble clic.
+  Si el servidor no tiene salida a internet: copialo por la carpeta compartida de la sesion remota.
+
+QUE TRAE
+  - Que hago con este rechazo?  La misma brujula del Centro (reglas por pais, regla de Costa Rica,
+                                catalogo del Doctor y reglas_pais.json). Boton "Copiar el plan".
+  - Trama                       Pega la columna trama de log_tramas_flip y la ves en JSON, con busqueda.
+  - mySatcom.config             Abre el config en el Bloc de notas, copia todo y pegalo: revisa llaves,
+                                conexiones y API. Las claves no se muestran ni se guardan.
+  - Consultas (SSMS)            Arma consultas de SOLO LECTURA (ASCII). Las corres en SSMS, copias el
+                                resultado con "Copy with Headers" y lo pegas: la pagina dice que hacer.
+                                Errores de FLIP, buscar folio (con trama), Simphony, secuenciales,
+                                firma por vencer y peso de las bases (tope de SQL Express).
+
+ACTUALIZARLO (cuando cambia una regla)
+  python kit_web\armar_kit.py
+  Vuelve a sacar las reglas de los .py del Centro y de reglas_pais.json, y arma SatcomKit.html y
+  SHA256.txt nuevos. Sube los dos a WorkDrive. El pie de la pagina dice la version y la fecha.
+  "Autoprueba" (abajo en la pagina) compara la pagina con la brujula de Python.
+
+NO HACE (a proposito)
+  - No se conecta a la base ni al API: el navegador no puede, y en servidores como Marriott o Hilton
+    PowerShell suele estar restringido. Por eso va por SSMS + copiar y pegar.
+  - No adelanta secuenciales ni envia a produccion.
+
+Powered by: Julian Arroyave
