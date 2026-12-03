@@ -39,7 +39,7 @@ from datetime import datetime
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import flip_rx as FR
 
-VERSION = "1.0"
+VERSION = "1.0.1"                                        # cambio 03/12/2026: conexión desde satcom_core
 BASE, TABLA = "sat_logging", "dbo.log_tramas_flip"
 MARCA = "[carga_log %s]"
 DOCUMENTOS = ("INVOICE", "RESEND_INVOICE", "CREDIT_NOTE", "DEBIT_NOTE")
@@ -84,8 +84,8 @@ def filas_de_logs(rutas, solo_documentos=False):
 
 
 def _conectar(conn, base):
-    import reprocesador_tramas as RP                     # misma conexion robusta (ODBC / python-tds)
-    return RP.conectar_sql(conn, base)
+    import satcom_core as SC                             # cambio 1.0.1: conexión robusta del núcleo común (sin cargar el Reprocesador)
+    return SC.conectar_sql(conn, base)
 
 
 def columnas(cn, tabla=TABLA):

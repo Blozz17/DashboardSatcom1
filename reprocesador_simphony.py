@@ -496,17 +496,12 @@ def enviar(base, pais, payload, xslt, es_prueba, cfg=None, xslt_resp=None):
 
 # =========================================================================== fiscalDB (SECUENCIALES / TRANSACCION_FE)
 def conectar(conn, win_auth=None):
-    import pyodbc
-    drivers = [d for d in pyodbc.drivers() if "SQL Server" in d]
-    pref = [d for d in ("ODBC Driver 18 for SQL Server", "ODBC Driver 17 for SQL Server", "SQL Server") if d in drivers] or drivers
-    if not pref:
-        raise RuntimeError("No hay driver ODBC de SQL Server instalado.")
+    """cambio v1.12.1: usa la conexión robusta del núcleo (todos los drivers ODBC, instancias sin SQL Browser,
+    python-tds si no hay driver). Sigue en transacción (autocommit=False) para reservar y hacer ensayo."""
     usar_win = conn.get("win_auth") if win_auth is None else win_auth
-    partes = ["DRIVER={%s}" % pref[0], "SERVER=%s" % conn["servidor"], "DATABASE=%s" % (conn.get("base") or "fiscalDB")]
-    partes += ["Trusted_Connection=yes"] if usar_win else ["UID=%s" % conn["usuario"], "PWD=%s" % conn["clave"]]
-    if "18" in pref[0] or "17" in pref[0]:
-        partes.append("TrustServerCertificate=yes")
-    return pyodbc.connect(";".join(partes) + ";", timeout=10, autocommit=False)
+    c = {"servidor": conn["servidor"], "win_auth": bool(usar_win),
+         "usuario": conn.get("usuario", ""), "clave": conn.get("clave", "")}
+    return SC.conectar_sql(c, conn.get("base") or "fiscalDB", autocommit=False)
 
 
 def probar_bd(cn):

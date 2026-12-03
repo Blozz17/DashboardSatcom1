@@ -45,7 +45,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-VERSION = "1.4"                                          # cambio 02/12/2026: la fila del secuencial se elige también por
+VERSION = "1.4.1"                                        # cambio 1.4.1 (03/12/2026): conexión (SQL y DSN) desde satcom_core. 1.4, 02/12/2026: la fila del secuencial se elige también por
 # RucEmisor = cédula del emisor (Sara); si la serie es de otro emisor, error y no se avanza. Antes 1.3 (01/12/2026): paso 2 también por DSN de ODBC (Sybase del sender
 # de Opera CR: generar_secuencial=1, schema_secuencial=FiscalDB.), tabla y columnas configurables
 # v1.2: paso 2, lee y avanza fiscalDB.dbo.SECUENCIALES (SQL Server)
@@ -652,16 +652,10 @@ def config_sec(datos=None):
 
 def conectar_sec(conn):
     """conn: motor, servidor o dsn, base (fiscalDB), win_auth, usuario, clave."""
-    if conn.get("motor") == "dsn":
-        import pyodbc
-        dsn = str(conn.get("dsn") or conn.get("servidor") or "").strip()
-        if not dsn or re.search(r"[;={}]", dsn):
-            raise ValueError("Escribe el nombre del DSN de ODBC (ej. FiscalDB).")
-        partes = ["DSN=%s" % dsn]
-        if str(conn.get("usuario") or "").strip():
-            partes += ["UID=%s" % conn["usuario"], "PWD={%s}" % str(conn.get("clave") or "").replace("}", "}}")]
-        return pyodbc.connect(";".join(partes) + ";", autocommit=False, timeout=10)
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    if conn.get("motor") == "dsn":                       # cambio v1.4.1: el DSN se abre con el núcleo común
+        import satcom_core as SC
+        return SC.conectar_dsn(conn.get("dsn") or conn.get("servidor"), conn.get("usuario"), conn.get("clave"))
     import reprocesador_simphony as RS
     if not str(conn.get("servidor") or "").strip():
         raise ValueError("Escribe el servidor SQL donde está fiscalDB.")

@@ -11,19 +11,43 @@ Una sola copia de lo que antes estaba repetido en varias herramientas. Si se apr
     leer_llaves                 todas las myKey del mySatcom.config, en orden (incluye repetidas)
     leer_mysatcom_config        conexión a la BD + datos del API, listo para usar (claves solo en memoria)
 
-Sin Qt ni pyodbc: se puede importar desde cualquier herramienta y desde las pruebas.
+    conectar_sql                (1.1) SQL Server robusto: método recordado -> drivers ODBC (nuevo a viejo, con las opciones
+                                de cifrado que acepta cada uno) -> rutas sin SQL Browser (lpc, puerto del registro,
+                                puerto por Browser, named pipes) -> python-tds. autocommit elegible.
+    conectar_dsn                (1.1) DSN de ODBC (Sybase / SQL Anywhere del sender, Micros...)
+    instancias_locales / _red, drivers_odbc, driver_en_uso, ruta_usada, arquitectura
+
+Sin Qt. pyodbc y python-tds son opcionales (se usa el que haya).
 Las claves nunca se guardan ni se escriben en logs: solo se devuelven en memoria.
 
-Fase 2 (pendiente): pasar aquí la conexión SQL (hoy en reprocesador_tramas.conectar_sql) y la detección
-de la columna del secuencial.
+Pendiente: la detección de la columna del secuencial (ed_num_siguiente / ed_secuencial_actual).
 
 Powered by: Julian Arroyave
 """
 import base64
 import binascii
+import os
+import re
+import socket
+import struct
+import time
 import xml.etree.ElementTree as ET
 
-VERSION = "1.0"                                          # nuevo 03/12/2026: ofuscación y lectura del mySatcom.config en un solo lugar
+# Dos formas de hablar con SQL Server (se usa la que funcione):
+#   1. pyodbc + cualquier driver ODBC instalado (18, 17, 13, Native Client, 'SQL Server')
+#   2. python-tds: protocolo TDS en Python puro, sin ODBC (sirve aunque no haya driver
+#      o aunque el driver sea de 32 bits y Python de 64, o al revés)
+try:
+    import pyodbc
+except ImportError:
+    pyodbc = None
+try:
+    import pytds
+except ImportError:
+    pytds = None
+
+VERSION = "1.1"                                          # 1.1 (03/12/2026): conexión SQL robusta del Reprocesador, para todas. 1.0: ofuscación y mySatcom.config
+TIMEOUT_CONSULTA_SEG = 120                               # igual que reprocesador_tramas (Metrotel: pyodbc sin tiempo se quedaba colgado)
 
 CONEXIONES = ("Transaccional", "PivotConsulta", "TransaccionalMySatcom")   # en este orden se busca la cadena de la BD
 
@@ -127,3 +151,364 @@ def leer_mysatcom_config(ruta):
            "usuario": desofuscar(keys.get("UsuarioAPI", {}).get("valor", "")),
            "clave": desofuscar(keys.get("ClaveAPI", {}).get("valor", ""))}
     return {"key_usada": key_usada, "encriptado": enc, "conn": conn, "api": api}
+
+
+# =========================================================================== SQL Server (1.1: movido desde reprocesador_tramas 2.9.1)
+def instancias_locales() -> list:
+    """Instancias instaladas en este equipo (registro de Windows)."""
+    res = []
+    try:
+        import winreg
+    except ImportError:
+        return res
+    for vista in (winreg.KEY_WOW64_64KEY, winreg.KEY_WOW64_32KEY):
+        try:
+            k = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,
+                               r"SOFTWARE\Microsoft\Microsoft SQL Server\Instance Names\SQL",
+                               0, winreg.KEY_READ | vista)
+        except OSError:
+            continue
+        i = 0
+        while True:
+            try:
+                nombre = winreg.EnumValue(k, i)[0]
+            except OSError:
+                break
+            res.append("localhost" if nombre.upper() == "MSSQLSERVER" else f"localhost\\{nombre}")
+            i += 1
+    return res
+
+
+def instancias_red(espera: float = 2.5) -> list:
+    """Pregunta al servicio SQL Browser (UDP 1434) de la red y del equipo local."""
+    res = []
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        s.settimeout(0.4)
+        for destino in ("255.255.255.255", "127.0.0.1"):
+            try:
+                s.sendto(b"\x02", (destino, 1434))
+            except OSError:
+                pass
+        fin = time.time() + espera
+        while time.time() < fin:
+            try:
+                data, _ = s.recvfrom(65535)
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            texto = data[3:].decode("latin-1", errors="replace")
+            for bloque in texto.split(";;"):
+                p = bloque.split(";")
+                d = dict(zip(p[0::2], p[1::2]))
+                srv, inst = d.get("ServerName"), d.get("InstanceName")
+                if srv and inst:
+                    res.append(srv if inst.upper() == "MSSQLSERVER" else f"{srv}\\{inst}")
+        s.close()
+    except OSError:
+        pass
+    return res
+
+
+def drivers_odbc() -> list:
+    """Drivers ODBC de SQL Server visibles para este Python, del más nuevo al más viejo."""
+    if pyodbc is None:
+        return []
+    try:
+        ds = [d for d in pyodbc.drivers() if "sql server" in d.lower()]
+    except Exception:
+        return []
+
+    def rango(d):
+        m = re.search(r"(\d+)", d)
+        return int(m.group(1)) if m else 0          # 'SQL Server' (el de Windows) queda de ultimo
+    return sorted(ds, key=rango, reverse=True)
+
+
+def arquitectura() -> str:
+    return f"Python {struct.calcsize('P') * 8} bits"
+
+
+# --- Resolucion de instancias con nombre sin depender del SQL Server Browser ---
+# Error 26 / [xFFFFFFFF] = el driver no logro preguntarle al SQL Browser (UDP 1434) el puerto
+# de la instancia. Se prueban rutas alternativas y se recuerda la que funciono.
+_RUTA_OK = {}          # "SRV\INST" -> "tcp:SRV,49712" (solo en memoria)
+
+
+def _es_local(host: str) -> bool:
+    h = host.strip().lower()
+    return h in (".", "localhost", "(local)", "127.0.0.1", socket.gethostname().lower(),
+                 os.environ.get("COMPUTERNAME", "").lower())
+
+
+def puerto_instancia_local(instancia: str):
+    """Puerto TCP de una instancia instalada en este equipo (registro de Windows)."""
+    try:
+        import winreg
+    except ImportError:
+        return None
+    for vista in (winreg.KEY_WOW64_64KEY, winreg.KEY_WOW64_32KEY):
+        try:
+            k = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,
+                               r"SOFTWARE\Microsoft\Microsoft SQL Server\Instance Names\SQL",
+                               0, winreg.KEY_READ | vista)
+            inst_id = winreg.QueryValueEx(k, instancia)[0]          # ej. MSSQL15.MYSATCOM
+            k2 = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,
+                                rf"SOFTWARE\Microsoft\Microsoft SQL Server\{inst_id}\MSSQLServer"
+                                r"\SuperSocketNetLib\Tcp\IPAll", 0, winreg.KEY_READ | vista)
+        except OSError:
+            continue
+        for valor in ("TcpPort", "TcpDynamicPorts"):
+            try:
+                p = str(winreg.QueryValueEx(k2, valor)[0]).split(",")[0].strip()
+                if p.isdigit() and p != "0":
+                    return p
+            except OSError:
+                pass
+    return None
+
+
+def puerto_por_browser(host: str, instancia: str, intentos: int = 3):
+    """Pregunta directo al SQL Browser del host por el puerto de la instancia (con reintentos)."""
+    for i in range(intentos):
+        try:
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            s.settimeout(1.0 + i)
+            s.sendto(b"\x04" + instancia.encode("ascii", "ignore") + b"\x00", (host, 1434))
+            data, _ = s.recvfrom(65535)
+            s.close()
+            p = data[3:].decode("latin-1", "replace").split(";")
+            if "tcp" in p and p.index("tcp") + 1 < len(p) and p[p.index("tcp") + 1].isdigit():
+                return p[p.index("tcp") + 1]
+        except OSError:
+            continue
+    return None
+
+
+def variantes_servidor(servidor: str):
+    """Rutas a probar, de la más directa a la más lenta."""
+    if servidor in _RUTA_OK:
+        yield _RUTA_OK[servidor]
+    yield servidor
+    host, _, inst = servidor.partition("\\")
+    if not inst or "," in servidor or servidor.lower().startswith(("tcp:", "np:", "lpc:")):
+        return
+    if _es_local(host):
+        yield f"lpc:{servidor}"                                  # memoria compartida (mismo equipo)
+        p = puerto_instancia_local(inst)
+        if p:
+            yield f"tcp:127.0.0.1,{p}"
+    p = puerto_por_browser(host, inst)
+    if p:
+        yield f"tcp:{host},{p}"
+    yield f"np:\\\\{host}\\pipe\\MSSQL${inst}\\sql\\query"    # named pipes
+
+
+def _es_error_de_red(ex) -> bool:
+    t = str(ex).lower()
+    return any(x in t for x in ("08001", "hyt00", "xffffffff", "error 26", "buscar el servidor",
+                                "locating server", "network-related", "relacionado con la red",
+                                "named pipes", "canalizaciones", "timeout", "tiempo de espera"))
+
+
+def _opciones_cifrado(driver: str) -> list:
+    """'Encrypt=optional' solo existe en el ODBC Driver 18; el 17 y anteriores solo aceptan yes/no."""
+    if "18" in driver:
+        return ["Encrypt=optional;TrustServerCertificate=yes;", "Encrypt=no;", ""]
+    if re.search(r"\d", driver):                  # 17, 13, 11, Native Client...
+        return ["Encrypt=no;TrustServerCertificate=yes;", "Encrypt=no;", ""]
+    return [""]                                   # driver antiguo 'SQL Server'
+
+
+def _error_de_atributo(ex) -> bool:
+    t = str(ex).lower()
+    return "invalid value specified for connection string attribute" in t or "valor no valido" in t \
+        or "invalid connection string attribute" in t
+
+
+def _es_error_de_login(ex) -> bool:
+    t = str(ex).lower()
+    return any(x in t for x in ("18456", "login failed", "error de inicio de sesi", "4060",
+                                "cannot open database", "no se puede abrir la base"))
+
+
+# ---- adaptador python-tds: misma interfaz que pyodbc ('?' como parametro)
+class _CursorTDS:
+    def __init__(self, cur):
+        self._c = cur
+
+    def execute(self, sql, params=()):
+        if params:
+            self._c.execute(sql.replace("%", "%%").replace("?", "%s"), tuple(params))
+        else:
+            self._c.execute(sql)
+        return self
+
+    def __getattr__(self, nombre):
+        return getattr(self._c, nombre)
+
+
+class _ConexionTDS:
+    def __init__(self, cn):
+        self._cn = cn
+
+    def cursor(self):
+        return _CursorTDS(self._cn.cursor())
+
+    @property
+    def autocommit(self):
+        return self._cn.autocommit
+
+    @autocommit.setter
+    def autocommit(self, valor):
+        self._cn.autocommit = valor
+
+    def commit(self):
+        self._cn.commit()
+
+    def rollback(self):
+        self._cn.rollback()
+
+    def close(self):
+        self._cn.close()
+
+
+def _conectar_tds(c: dict, base: str, servidor: str = None):
+    if pytds is None:
+        raise RuntimeError("No hay driver ODBC utilizable y falta 'python-tds'.\n"
+                           "Ejecuta en una consola:  pip install python-tds")
+    srv = (servidor or c["servidor"]).replace("tcp:", "")
+    host, _, inst = srv.partition("\\")
+    puerto = None
+    if "," in host:
+        host, puerto = host.split(",", 1)
+    if inst and not puerto:
+        puerto = (puerto_instancia_local(inst) if _es_local(host) else None) or puerto_por_browser(host, inst)
+    if host.lower() in (".", "(local)"):
+        host = "localhost"
+    kw = {"database": base, "login_timeout": 10, "timeout": TIMEOUT_CONSULTA_SEG, "autocommit": True}   # cambio v2.7
+    if puerto:
+        kw.update(dsn=host, port=int(puerto))
+    else:
+        kw["dsn"] = f"{host}\\{inst}" if inst else host   # pytds pregunta al SQL Browser
+    if c["win_auth"]:
+        from pytds.login import SspiAuth
+        kw["auth"] = SspiAuth(server_name=host, port=int(puerto) if puerto else None)
+    else:
+        kw.update(user=c["usuario"], password=c["clave"])
+    return _ConexionTDS(pytds.connect(**kw))
+
+
+_METODO_OK = {}        # servidor -> ("odbc", driver, ruta, cifrado) | ("tds",)
+_DESCRIPCION = {}      # servidor -> texto para mostrar
+
+
+def conectar_sql(c: dict, base: str = "master", autocommit: bool = True):
+    """c: {servidor, win_auth, usuario, clave}. Conecta probando: método recordado -> drivers ODBC (nuevo a viejo)
+    -> rutas alternas -> python-tds. nuevo 1.1: autocommit=False para trabajar en transacción (reservar
+    secuenciales, ensayo con ROLLBACK)."""
+    cn = _conectar_sql(c, base)
+    if not autocommit:
+        cn.autocommit = False
+    return cn
+
+
+def _conectar_sql(c: dict, base: str):
+    srv0 = c["servidor"]
+    auth = "Trusted_Connection=yes;" if c["win_auth"] else f"UID={c['usuario']};PWD={c['clave']};"
+    errores_db = tuple(x for x in (getattr(pyodbc, "Error", None), getattr(pytds, "Error", None)) if x) or (Exception,)
+
+    def odbc(driver, ruta, cif, espera):
+        cn = pyodbc.connect(f"DRIVER={{{driver}}};SERVER={ruta};DATABASE={base};{cif}{auth}",
+                            timeout=espera, autocommit=True)
+        try:                                 # cambio v2.7: pyodbc no corta consultas (0 = espera infinita)
+            cn.timeout = TIMEOUT_CONSULTA_SEG
+        except Exception:
+            pass
+        return cn
+
+    def ok(metodo, desc):
+        _METODO_OK[srv0] = metodo
+        _DESCRIPCION[srv0] = desc
+
+    # 0) lo que funciono la ultima vez
+    m = _METODO_OK.get(srv0)
+    if m:
+        try:
+            return odbc(m[1], m[2], m[3], 10) if m[0] == "odbc" else _conectar_tds(c, base)
+        except errores_db + (OSError, RuntimeError) as ex:
+            if _es_error_de_login(ex):
+                raise
+            _METODO_OK.pop(srv0, None)
+
+    ultimo, driver_red = None, None
+    # 1) cada driver ODBC con el nombre tal cual
+    for drv in drivers_odbc():
+        if driver_red:
+            break                            # error de red: cambiar de driver no ayuda
+        for cif in _opciones_cifrado(drv):
+            try:
+                cn = odbc(drv, srv0, cif, 10)
+                ok(("odbc", drv, srv0, cif), f"ODBC · {drv}")
+                return cn
+            except errores_db as ex:
+                ultimo = ex
+                if _es_error_de_login(ex):
+                    raise                    # clave mala / sin acceso: ningun driver lo arregla
+                if _error_de_atributo(ex):
+                    continue                 # este driver no acepta esa opcion: probar la siguiente
+                if _es_error_de_red(ex):
+                    driver_red = driver_red or (drv, cif)
+                break                        # otro error de este driver: probar el siguiente driver
+
+    # 2) problema de red con instancia con nombre: rutas alternas (sin SQL Browser)
+    if driver_red:
+        drv, cif = driver_red
+        for ruta in list(variantes_servidor(srv0))[1:]:
+            try:
+                cn = odbc(drv, ruta, cif, 6)
+                ok(("odbc", drv, ruta, cif), f"ODBC · {drv} · via {ruta}")
+                _RUTA_OK[srv0] = ruta
+                return cn
+            except errores_db as ex:
+                ultimo = ex
+                if _es_error_de_login(ex):
+                    raise
+
+    # 3) sin ODBC: python-tds
+    if pytds is not None or not drivers_odbc():
+        try:
+            cn = _conectar_tds(c, base)
+            ok(("tds",), f"python-tds (sin ODBC) · {arquitectura()}")
+            return cn
+        except errores_db + (OSError, RuntimeError) as ex:
+            if ultimo is None or _es_error_de_login(ex) or not drivers_odbc():
+                ultimo = ex
+    if ultimo is None:
+        raise RuntimeError("No se pudo conectar: no hay drivers ODBC de SQL Server visibles para "
+                           f"{arquitectura()} y falta python-tds (pip install python-tds).")
+    raise ultimo
+
+
+def driver_en_uso(servidor: str = "") -> str:
+    return _DESCRIPCION.get(servidor, "")
+
+
+def ruta_usada(servidor: str) -> str:
+    return _RUTA_OK.get(servidor, "")
+
+
+def conectar_dsn(dsn, usuario="", clave="", autocommit=False):
+    """nuevo 1.1: DSN de ODBC ya creado en el equipo (Sybase / SQL Anywhere del sender, Micros...).
+    Sin usuario usa el que guarda el DSN. La clave va entre llaves para que ; o = no rompan la cadena."""
+    if pyodbc is None:
+        raise RuntimeError("Falta pyodbc para conectar por DSN.")
+    dsn = str(dsn or "").strip()
+    if not dsn or re.search(r"[;={}]", dsn):
+        raise ValueError("Escribe el nombre del DSN de ODBC (ej. FiscalDB).")
+    partes = ["DSN=%s" % dsn]
+    if str(usuario or "").strip():
+        partes += ["UID=%s" % usuario, "PWD={%s}" % str(clave or "").replace("}", "}}")]
+    return pyodbc.connect(";".join(partes) + ";", autocommit=autocommit, timeout=10)
