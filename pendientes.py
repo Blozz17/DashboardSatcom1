@@ -483,11 +483,31 @@ def leer_firmas(conn):
     _, cols = RP.consultar(conn, "sat_catalogo", "SELECT LOWER(name) FROM sys.columns WHERE object_id = "
                            "OBJECT_ID('dbo.sc_firma_emisor')")
     cols = {str(c[0]) for c in cols}
-    if not {"fe_id_emisor", "fe_fecha_expiracion"} <= cols:
+    col = columna_vence_firma(cols)                    # cambio 03/12/2026: en el lab es fe_fecha_vigencia_firma
+    if "fe_id_emisor" not in cols or not col:
         return []
-    _, rows = RP.consultar(conn, "sat_catalogo", "SELECT fe_id_emisor, fe_fecha_expiracion FROM dbo.sc_firma_emisor "
-                           "WITH (NOLOCK)")
-    return [dict(emisor=str(r[0]), vence=r[1]) for r in rows]
+    _, rows = RP.consultar(conn, "sat_catalogo", "SELECT fe_id_emisor, [%s] FROM dbo.sc_firma_emisor "
+                           "WITH (NOLOCK)" % col)
+    mejor = {}                                         # cambio: una firma vieja no tapa la renovada (la más lejana)
+    for r in rows:
+        e, v = str(r[0]), r[1]
+        if v is not None and (e not in mejor or str(v) > str(mejor[e])):
+            mejor[e] = v
+    return [dict(emisor=e, vence=v) for e, v in mejor.items()]
+
+
+def columna_vence_firma(cols):
+    """nuevo 03/12/2026: la columna de vencimiento de sc_firma_emisor cambia por versión
+    (fe_fecha_expiracion según Sara, fe_fecha_vigencia_firma en el lab). Preferidas primero; luego cualquier
+    fe_fecha_* con expira/vigencia/vence. None si no hay (no se adivina más)."""
+    cols = {str(c).lower() for c in cols}
+    for c in ("fe_fecha_expiracion", "fe_fecha_vigencia_firma", "fe_fecha_vencimiento"):
+        if c in cols:
+            return c
+    for c in sorted(cols):
+        if c.startswith("fe_fecha") and re.search(r"expira|vigencia|vence|vencim", c):
+            return c
+    return None
 
 
 def avisos_firma(firmas, hoy=None, dias_aviso=DIAS_AVISO_FIRMA):

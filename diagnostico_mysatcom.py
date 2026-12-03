@@ -42,7 +42,7 @@ from datetime import datetime
 
 import satcom_core as SC                                 # nuevo v1.8.4: núcleo común (config y ofuscación)
 
-VERSION = "1.8.4"                                        # 03/12/2026 1.8.4: config y ofuscación desde satcom_core. 02/12/2026 1.8.3: vencimiento de la firma electrónica (sc_firma_emisor). 1.8.2 cambio: --revisar con ruta mala o XML dañado da un mensaje, no traceback (revisión 27/11/2026)
+VERSION = "1.8.5"                                        # 03/12/2026 1.8.5: firma con fe_fecha_vigencia_firma (vía Pendientes). 1.8.4: config y ofuscación desde satcom_core. 02/12/2026 1.8.3: vencimiento de la firma electrónica (sc_firma_emisor). 1.8.2 cambio: --revisar con ruta mala o XML dañado da un mensaje, no traceback (revisión 27/11/2026)
 # cambio v1.8.1: ajustes tras correrlo en el lab (400 = login OK, se_usuario en sat_seguridad, emisor real)
 # cambio v1.8: prueba el login del API, revisa el usuario de Servicios y los bloqueos en SQL
 # cambio v1.7: config clasico (sin Rabbit/Redis/Seq) y FLIP en ApiUrl
@@ -1196,7 +1196,8 @@ def chequeo_integral(ruta_cfg, conn=None, pasos=None, dias=7, raiz_satcom="", av
             H.append(Hallazgo("INFO", "BD", "firma electrónica", "no se pudo revisar: %s" % str(ex)[:90], ""))
             return
         if not avisos:
-            H.append(Hallazgo("INFO", "BD", "firma electrónica", "no encontré sc_firma_emisor con fecha de expiración",
+            H.append(Hallazgo("INFO", "BD", "firma electrónica", "no encontré sc_firma_emisor con fecha de vencimiento "
+                              "(expiración o vigencia)",                        # cambio 03/12/2026 1.8.5
                               "Revisar la vigencia del .p12 en la web de mySatcom"))
         for nivel, emisor, texto in avisos:
             H.append(Hallazgo({"VENCIDA": "ERROR", "POR VENCER": "AVISO"}.get(nivel, "OK"), "BD",
