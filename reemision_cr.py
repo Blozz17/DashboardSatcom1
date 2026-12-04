@@ -45,7 +45,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-VERSION = "1.4.1"                                        # cambio 1.4.1 (03/12/2026): conexión (SQL y DSN) desde satcom_core. 1.4, 02/12/2026: la fila del secuencial se elige también por
+VERSION = "1.5"                                          # cambio 1.5 (03/12/2026, MARINA): RucEmisor NULL en todas las filas = un solo emisor. 1.4.1 (03/12/2026): conexión (SQL y DSN) desde satcom_core. 1.4, 02/12/2026: la fila del secuencial se elige también por
 # RucEmisor = cédula del emisor (Sara); si la serie es de otro emisor, error y no se avanza. Antes 1.3 (01/12/2026): paso 2 también por DSN de ODBC (Sybase del sender
 # de Opera CR: generar_secuencial=1, schema_secuencial=FiscalDB.), tabla y columnas configurables
 # v1.2: paso 2, lee y avanza fiscalDB.dbo.SECUENCIALES (SQL Server)
@@ -667,7 +667,23 @@ def _ced_norm(v):
     return re.sub(r"\D", "", str(v or "")).lstrip("0")
 
 
-def elegir_fila_sec(filas, serie, por_emisor=True):
+def tabla_sin_ruc(cur, cfg=None):
+    """nuevo v1.5 (MARINA 03/12/2026): True si NINGUNA fila de la tabla de secuenciales trae RucEmisor
+    (instalación de un solo emisor). Solo lectura; ante cualquier duda, False."""
+    cfg = cfg or config_sec()
+    col = cfg["columnas"].get("RucEmisor")
+    if not col:
+        return False
+    try:
+        defecto = cfg["motor"] == "sqlserver" and cfg["tabla"] == "dbo.SECUENCIALES"
+        cur.execute("SELECT %s FROM %s%s" % (col, cfg["tabla"], " WITH (NOLOCK)" if defecto else ""))
+        filas = cur.fetchall()
+        return bool(filas) and all(not _ced_norm(r[0]) for r in filas)
+    except Exception:
+        return False
+
+
+def elegir_fila_sec(filas, serie, por_emisor=True, un_emisor=False):
     """La única fila de la serie (CodigoTipo + Establecimiento + Punto) del emisor (RucEmisor = cédula de la clave).
     cambio v1.4 (Sara 02/12/2026): con cédula se filtra SIEMPRE por RucEmisor, no solo cuando hay varias filas.
     Ante la duda no se elige: varias filas -> error; la serie existe pero no para el emisor -> error.
@@ -675,6 +691,10 @@ def elegir_fila_sec(filas, serie, por_emisor=True):
     ced = _ced_norm(serie[0]) if por_emisor else ""
     if ced:
         del_emisor = [f for f in filas if _ced_norm(f.get("RucEmisor")) == ced]
+        # nuevo v1.5 (MARINA 03/12/2026): un solo emisor, RucEmisor NULL en TODA la tabla (un_emisor, de tabla_sin_ruc).
+        # Entonces vale la fila vacía de la serie (si hay varias, el error de abajo). Una fila vacía suelta no basta.
+        if un_emisor and not del_emisor and filas and all(not _ced_norm(f.get("RucEmisor")) for f in filas):
+            del_emisor = filas
         if filas and not del_emisor:
             raise ErrorSecuencial("%s: la serie existe en SECUENCIALES (%d fila(s)) pero no para el emisor %s: "
                                   "no se avanza nada." % (nombre_serie(serie), len(filas), ced))
@@ -722,9 +742,10 @@ def leer_siguientes_sec(cn, lista_series, cfg=None):
     """Solo lectura: {serie: dict(fila, siguiente=Secuencia+1)} y [errores]."""
     cur, out, errores = cn.cursor(), OrderedDict(), []
     try:
+        uno = tabla_sin_ruc(cur, cfg) if _por_emisor(cfg) else False              # nuevo v1.5
         for serie in lista_series:
             try:
-                f = elegir_fila_sec(_filas_sec(cur, serie, cfg=cfg), serie, _por_emisor(cfg))
+                f = elegir_fila_sec(_filas_sec(cur, serie, cfg=cfg), serie, _por_emisor(cfg), uno)
                 out[serie] = dict(fila=f, siguiente=int(f["Secuencia"] or 0) + 1)
             except ErrorSecuencial as ex:
                 errores.append(str(ex))
@@ -742,8 +763,9 @@ def avanzar_secuenciales(cn, plan, ensayo=True, cfg=None):
         _candado("avanzar los secuenciales de la reemisión de Costa Rica")
     cur, hechos = cn.cursor(), []
     try:
+        uno = tabla_sin_ruc(cur, cfg) if _por_emisor(cfg) else False              # nuevo v1.5
         for serie, (desde, hasta, nuevo_sig, n) in plan["avance"].items():
-            f = elegir_fila_sec(_filas_sec(cur, serie, bloqueo=True, cfg=cfg), serie, _por_emisor(cfg))
+            f = elegir_fila_sec(_filas_sec(cur, serie, bloqueo=True, cfg=cfg), serie, _por_emisor(cfg), uno)
             antes = int(f["Secuencia"] or 0)
             if antes != desde - 1:
                 raise ErrorSecuencial("%s: el servidor está en Secuencia %d (siguiente libre %d) y el plan empieza en %d. "
@@ -776,9 +798,13 @@ def sql_avance(plan, base=BASE_SEC):
         raise ValueError("El plan tiene errores o series sin siguiente libre.")
     b = "[%s]" % re.sub(r"[^\w]", "", base or BASE_SEC)
     # cambio v1.4: RucEmisor igual a la cédula (sin guiones/espacios ni ceros a la izquierda), ya no "vacío o termina en"
-    filtro = lambda s: ("TRY_CONVERT(int, CodigoTipo) = %d AND TRY_CONVERT(int, Establecimiento) = %d AND TRY_CONVERT(int, Punto) = %d"
-                        % (int(s[3]), int(s[1]), int(s[2]))) + (
-        " AND TRY_CONVERT(decimal(20, 0), REPLACE(REPLACE(RucEmisor, '-', ''), ' ', '')) = %s" % _ced_norm(s[0])
+    serie_sql = lambda s, a="": ("TRY_CONVERT(int, %sCodigoTipo) = %d AND TRY_CONVERT(int, %sEstablecimiento) = %d AND "
+                                 "TRY_CONVERT(int, %sPunto) = %d" % (a, int(s[3]), a, int(s[1]), a, int(s[2])))
+    # cambio v1.5 (MARINA): la fila con RucEmisor vacío vale solo si NINGUNA fila de la tabla trae cédula (un solo emisor)
+    filtro = lambda s: serie_sql(s) + (
+        " AND (TRY_CONVERT(decimal(20, 0), REPLACE(REPLACE(RucEmisor, '-', ''), ' ', '')) = %s"
+        " OR (NULLIF(LTRIM(RTRIM(RucEmisor)), '') IS NULL AND NOT EXISTS (SELECT 1 FROM %s.dbo.SECUENCIALES x WITH (NOLOCK)"
+        " WHERE NULLIF(LTRIM(RTRIM(x.RucEmisor)), '') IS NOT NULL)))" % (_ced_norm(s[0]), b)
         if _ced_norm(s[0]) else "")
     L = ["-- Reemision Costa Rica %s: avance de secuenciales en %s.dbo.SECUENCIALES" % (plan["fecha"].strftime("%d/%m/%Y %H:%M"), b),
          "-- 1) Revisar (solo lectura). Secuencia = ultimo usado; debe coincidir con 'debe estar en'.", ""]
