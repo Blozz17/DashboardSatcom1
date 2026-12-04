@@ -223,7 +223,7 @@ Las versiones reales salen de la línea `VERSION = …` de cada script.
   (`firma_huella.txt`), `SHA256.txt`.
 - `Construir exe unico.bat` = `/unico` (`--onefile`): un solo `SatcomHerramientas.exe`. Es el que usa Julian. `/bootloader` recompila el arranque.
 - Al agregar un módulo: registrarlo en `MODULOS` + `SISTEMAS_DE` del dashboard, en `PROPIOS` de `satcom_app.py`, en el chequeo/`--hidden-import`/`--add-data` de `Construir exe.bat` y en el `.spec`.
-- **Estado:** el último .exe se armó el **03/12/2026 21:20** (`Construir exe unico.bat`, 491 pruebas OK, 42 MB, versión de archivo 3.10.0.0 porque la cadena `VERSION` del dashboard está fijada en "3.10"; SHA256 `4ec03449…`, etiqueta git `exe-20261203`). Trae todo hasta dashboard v3.13, Reprocesador Simphony 1.12.5 y estado_documento.
+- **Estado:** el último .exe se armó el **03/12/2026 22:48** (`Construir exe unico.bat`, 530 pruebas OK, **PySide6 6.6.3.1** (abre en Windows 10 LTSB 2016 de los CAPS), 38,2 MB, versión de archivo 3.10.0.0 porque la cadena `VERSION` del dashboard está fijada en "3.10"; SHA256 `bfb26075…`, etiqueta git `exe-20261203b`). Trae el paquete de pulido HRSJ/MARINA: Reemisión CR 1.5, Reprocesador Simphony 1.13, Revisor 1.1, Reenvío 1.2.5, Diagnóstico de SP 1.2, brújula 1.1, estado_documento 1.1, reglas_pais v3. Abrió en la PC de Julian; falta probarlo en el CAPS de MARINA. Anterior: 03/12 21:20, Qt 6.12, `exe-20261203` (no abría en LTSB).
 
 ---
 
@@ -255,7 +255,7 @@ Las versiones reales salen de la línea `VERSION = …` de cada script.
   **el motivo del rechazo de Hacienda no está en fiscalDB**, solo en mySatcom (portal). PartnerId de la respuesta = `001-00003-04-0000031064` (con tipo).
   **El .exe (PySide6 6.12 / Qt 6.12, Python 3.12) NO abre en el CAPS de MARINA**: Windows 10 Enterprise 2016 LTSB, build 14393 (1607)
   → «DLL load failed while importing QtCore». Qt 6.12 pide Windows 10 1809+. Los CAPS de Simphony suelen ser LTSB 2016. **Probado allá: Qt 6.6.3 y Qt 5.15 abren** → `Construir exe.bat` 3.5 fija PySide6 6.6.3.1
-  (498 pruebas OK con 6.6.3; `pruebas\test_qt_compatible_20261203.py`). El .exe del 03/12 21:20 sigue con 6.12: hay que recompilar.
+  (498 pruebas OK con 6.6.3; `pruebas\test_qt_compatible_20261203.py`). Recompilado el 03/12 22:48 con 6.6.3.1 (`exe-20261203b`).
   `TF_FECHA_RECEPCION` existe. «En proceso del Autorizador» 233 y creciendo (138 en nov): probablemente se quedó sin actualizar tras 12 consultas.
 - **Pendiente de confirmar:** código de referencia **16** «sustituye comprobante rechazado» (vigente desde 01/11/2026); Reemisión CR no agrega `InformacionReferencia`.
   También cédula jurídica alfanumérica en sociedades nuevas (Reemisión CR la marcaría como clave inválida, sin tocarla).
@@ -380,7 +380,7 @@ Después del arreglo del SP devolvió el cliente completo. Julian también revis
 
 ## 12. Abierto / por confirmar
 
-1. **Compilar** el .exe cuando Julian lo pida (todo desde el 02/12 está sin compilar).
+1. Probar en el CAPS de MARINA el .exe del 03/12 22:48 (Qt 6.6.3.1). Pendiente aparte: conciliador agrupando por FolioNo en vez de id_externo (Julian: «Ahora no») y TF_ESTADO_COMPROBANTE en `diagnostico_mysatcom.py`.
 2. CR: tabla real del secuencial de MARINA (fiscalDB en SQL Server); código de referencia 16 en la reemisión; paso 3 opcional (subir lotes a testing/producción desde la herramienta).
 3. Bolivia: revisar en Opera/FLIP por qué no viaja el CAJERO en Los Tajibos (y el aviso «spflip_bo_detalles_rbi no retorna información»).
 4. Ecuador: encontrar el TrxCode sin grupo de Giardini (folios 3854891 y 3852886) en Mapa de buckets.

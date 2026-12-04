@@ -4,7 +4,7 @@ pefile==2024.8.26
 pyinstaller==6.22.3
 pyinstaller-hooks-contrib==2026.10
 pyodbc==5.5.0
-PySide6_Essentials==6.12.1
+PySide6_Essentials==6.6.3.1
 pywin32-ctypes==0.2.3
 setuptools==84.2.1
-shiboken6==6.12.1
+shiboken6==6.6.3.1
