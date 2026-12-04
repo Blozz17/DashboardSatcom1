@@ -1266,6 +1266,10 @@ def chequeo_integral(ruta_cfg, conn=None, pasos=None, dias=7, raiz_satcom="", av
         con()
         import conciliador as CN
         disp = CN.columnas_rechazos(con())
+        if not disp:                                     # cambio 03/12/2026 1.8.5: en el lab la tabla no existe
+            H.append(Hallazgo("INFO", "Rechazos BD", "co_comprobante_rechazado", "la tabla no existe en este servidor "
+                              "(los rechazos se ven en log_tramas_flip y en la web)", ""))
+            return
         cols = CN.columnas_guardadas(disp) or CN.adivinar_columnas(disp)   # cambio v1.3: primero la elección manual
         if not (cols.get("mensaje") or cols.get("codigo")):
             H.append(Hallazgo("INFO", "Rechazos BD", "columnas", "no se reconocieron las columnas de co_comprobante_rechazado",
