@@ -56,7 +56,7 @@ except ImportError:
     pytds = None
 
 APP_TITULO = "Reprocesador de tramas"
-VERSION = "2.9.1"                  # cambio 2.9.1 (03/12/2026): config y ofuscación desde satcom_core. 2.9: Basic del API con credenciales ofuscadas (probado en lab: en claro da 401) y HTTP 200 sin número fiscal cuenta como error
+VERSION = "2.9.2"                  # cambio 2.9.2 (03/12/2026): al restaurar con emitidos no baja filas que subieron; modo a mano devuelve el secuencial enseguida; regla CR en «anterior»; fila sugerida por el número de la BD; usuario del API cifrado y sin respaldo b64. 2.9.1: config y ofuscación desde satcom_core. 2.9: Basic del API con credenciales ofuscadas (probado en lab: en claro da 401) y HTTP 200 sin número fiscal cuenta como error
 # cambio v2.8: Configurar del API se llena con UsuarioAPI/ClaveAPI/ApiUrl del mySatcom.config
 # cambio v2.7: el envío con secuencial ya no se cuelga (espera de bloqueo acotada y aviso de quién bloquea)
 # cambio v2.6: la prueba del API ubica el puerto donde responde FLIP (lab: 9011 era ApiV5)
@@ -549,8 +549,14 @@ def cifrar_clave(clave: str) -> str:
         try:
             return "dpapi:" + base64.b64encode(_dpapi(datos, True)).decode()
         except Exception:
-            pass
+            return ""                                  # cambio v2.9.2: sin DPAPI no se guarda (b64 es texto en claro)
     return "b64:" + base64.b64encode(datos).decode()
+
+
+def usuario_api_guardado(s: dict) -> str:
+    """nuevo v2.9.2: el usuario del API se guarda cifrado como la clave; uno viejo en claro se sigue leyendo."""
+    v = str((s or {}).get("usuario_api") or "")
+    return descifrar_clave(v) if v.startswith(("dpapi:", "b64:")) else v
 
 
 def descifrar_clave(valor: str) -> str:
@@ -2046,18 +2052,35 @@ def _solo_digitos(v) -> str:
     return re.sub(r"\D", "", _txt(v))
 
 
-def candidatos_fila_sec(payload, filas_sec):
+def candidatos_fila_sec(payload, filas_sec, it=None):
     """Filas que coinciden con los DATOS del JSON (sin reglas de país): identificacion fiscal del emisor =
-    PropertyTaxNumber y código del punto = TerminalId. Solo filtra por lo que la base tenga."""
+    PropertyTaxNumber y código del punto = TerminalId. Solo filtra por lo que la base tenga.
+    cambio v2.9.2: con el comprobante de la BD (it) filtra también por emisor y por establecimiento / punto / tipo
+    del número (001-FE-01-FE160001 o 001-001-000145090); el TerminalId de Opera suele ser el nombre de la estación,
+    así que solo desempata."""
     di = (payload or {}).get("DocumentInfo") or {}
     nit, term = _solo_digitos(di.get("PropertyTaxNumber")), _txt(di.get("TerminalId"))
+    norm = lambda x: _txt(x).lstrip("0").upper() or "0"
     cand = list(filas_sec)
     if nit and any(_solo_digitos(f.get("emisor_fiscal")) for f in cand):
         cand = [f for f in cand if _solo_digitos(f.get("emisor_fiscal"))
                 and (nit.startswith(_solo_digitos(f.get("emisor_fiscal"))) or _solo_digitos(f.get("emisor_fiscal")).startswith(nit))]
+    it = it or {}
+    emisor = _txt(it.get("id_emisor"))
+    if emisor and any(_txt(f.get("ed_id_emisor")) for f in cand):
+        cand = [f for f in cand if _txt(f.get("ed_id_emisor")) == emisor]
+    partes = [p for p in _txt(it.get("numero_comprobante")).split("-") if p.strip()]
+    if len(partes) >= 3:
+        pedidos = [("establecimiento_codigo", partes[0]), ("punto_codigo", partes[1])]
+        if len(partes) >= 4:
+            pedidos.append(("ed_tipo_documento", partes[2]))
+        for campo, valor in pedidos:
+            if any(_txt(f.get(campo)) for f in cand):
+                cand = [f for f in cand if norm(f.get(campo)) == norm(valor)]
     if term and any(_txt(f.get("punto_codigo")) for f in cand):
-        norm = lambda x: x.lstrip("0") or "0"
-        cand = [f for f in cand if norm(_txt(f.get("punto_codigo"))) == norm(term)]
+        por_term = [f for f in cand if norm(f.get("punto_codigo")) == norm(term)]
+        if por_term or len(partes) < 3:                # sin número de la BD, el terminal sigue mandando
+            cand = por_term
     return cand
 
 
@@ -2070,16 +2093,30 @@ def sugerir_fila_sec(it, payload, filas_sec, mapa, fila_def=""):
     k = str((mapa or {}).get(clave_mapa_sec(payload), ""))
     if k in llaves:
         return k, "la que usó el API la última vez", 1
-    cand = candidatos_fila_sec(payload, filas_sec)
+    cand = candidatos_fila_sec(payload, filas_sec, it)     # cambio v2.9.2: también con el número de la BD
     if len(cand) == 1 and len(cand) < len(filas_sec):
-        return str(cand[0]["llave"]), "coincide el emisor y el punto del JSON", 1
+        return str(cand[0]["llave"]), "coincide el emisor y el punto del comprobante", 1
     return "", "", len(cand)
 
 
 def numero_de_comprobante(txt) -> str:
-    """Último grupo de dígitos del comprobante: '001-001-000145090' -> '145090'."""
+    """Último grupo de dígitos del comprobante: '001-001-000145090' -> '145090'.
+    cambio v2.9.2: un consecutivo de Costa Rica (20 dígitos: sucursal+terminal+tipo+número) -> los últimos 10."""
     m = re.findall(r"\d+", _txt(txt))
-    return str(int(m[-1])) if m else ""
+    if not m:
+        return ""
+    ultimo = m[-1][-10:] if len(m[-1]) == 20 else m[-1]
+    return str(int(ultimo))
+
+
+def cr_consecutivo_usado(mensaje):
+    """nuevo v2.9.2: regla de Costa Rica del Doctor (Hacienda: «la numeración consecutiva ... ya existe»).
+    None si no aplica o si no está el Doctor; si aplica, el texto de los otros errores ("" si no hay)."""
+    try:
+        import doctor_tramas
+    except Exception:
+        return None
+    return doctor_tramas.cr_consecutivo_usado(str(mensaje or ""))
 
 
 # ======================================================================= kit remoto
@@ -3583,7 +3620,7 @@ class DialogoCredencialesAPI(Dialogo):
         self.setMinimumWidth(480)
         self.resultado = None
         g = QGridLayout()
-        self.e_usr = campo(s.get("usuario_api", ""))
+        self.e_usr = campo(usuario_api_guardado(s))   # cambio v2.9.2: va cifrado
         self.e_pwd = campo(clave=True)
         g.addWidget(etiqueta("Usuario API"), 0, 0)
         g.addWidget(self.e_usr, 0, 1)
@@ -3626,7 +3663,7 @@ class DialogoAPI(Dialogo):
         self.cb_modo = combo(valores=MODOS_AUTH)
         self.cb_modo.setCurrentText(s["modo_auth"])
         self.cb_modo.currentTextChanged.connect(lambda _: self._toggle())
-        self.e_usr = campo(s.get("usuario_api", ""))
+        self.e_usr = campo(usuario_api_guardado(s))   # cambio v2.9.2: va cifrado
         self.e_pwd = campo(descifrar_clave(s.get("clave_api", "")), clave=True)
         self.ver = QCheckBox("Mostrar")
         self.ver.toggled.connect(lambda v: self.e_pwd.setEchoMode(QLineEdit.EchoMode.Normal if v else QLineEdit.EchoMode.Password))
@@ -3748,7 +3785,7 @@ class DialogoAPI(Dialogo):
             if not preguntar(self, "Credenciales", "Falta usuario o clave del API.\n¿Guardar igual? (se pediran al enviar)"):
                 return
         self.s.update(self._valores())
-        self.s["usuario_api"] = self.e_usr.text().strip()
+        self.s["usuario_api"] = cifrar_clave(self.e_usr.text().strip())   # cambio v2.9.2: cifrado (DPAPI)
         self.s["clave_api"] = cifrar_clave(self.e_pwd.text())
         self.guardado = True
         self.accept()
@@ -5367,6 +5404,11 @@ class DialogoSecuencialManual(Dialogo):
                 nivel = "err"
             elif not d["num"].isdigit() or int(d["num"]) <= 0:
                 avisos.append("no es un número valido")
+                nivel = "err"
+            if not nivel and d["num"] == numero_de_comprobante(d["it"].get("comprobante")) and \
+                    cr_consecutivo_usado(d["it"].get("detalle_proceso")) is not None:   # nuevo v2.9.2: regla CR
+                avisos.append("Costa Rica: Hacienda ya tiene este consecutivo; no se reusa: reemitir con uno nuevo "
+                              "(Reemisión CR)")
                 nivel = "err"
             if not nivel:
                 num = int(d["num"])
@@ -7817,7 +7859,7 @@ class Ventana(QMainWindow):
     def _refrescar_api(self):
         u = urllib.parse.urlparse(self.s["url_envio"])
         destino = u.netloc or "sin URL"   # la ruta completa se ve en Configurar
-        usr = self.s.get("usuario_api", "") if self.s["modo_auth"] != MODOS_AUTH[3] else ""
+        usr = usuario_api_guardado(self.s) if self.s["modo_auth"] != MODOS_AUTH[3] else ""
         listo = self.s["modo_auth"] == MODOS_AUTH[3] or bool(usr and self.s.get("clave_api"))
         cfg = getattr(self, "_cred_config", None)
         if not listo and cfg and self.s["modo_auth"] != MODOS_AUTH[3]:
@@ -7850,7 +7892,7 @@ class Ventana(QMainWindow):
             return self.cliente
         usr = clave = ""
         if self.s["modo_auth"] != MODOS_AUTH[3]:
-            usr, clave = self.s.get("usuario_api", ""), descifrar_clave(self.s.get("clave_api", ""))
+            usr, clave = usuario_api_guardado(self.s), descifrar_clave(self.s.get("clave_api", ""))
             if (not usr or not clave) and getattr(self, "_cred_config", None):
                 usr, clave = self._cred_config[:2]          # del mySatcom.config: solo en memoria, no se guarda
             if not usr or not clave:                 # solo pregunta si no hay credenciales guardadas
@@ -7860,7 +7902,7 @@ class Ventana(QMainWindow):
                     return None
                 usr, clave, guardar_ = d.resultado
                 if guardar_:
-                    self.s["usuario_api"], self.s["clave_api"] = usr, cifrar_clave(clave)
+                    self.s["usuario_api"], self.s["clave_api"] = cifrar_clave(usr), cifrar_clave(clave)   # cambio v2.9.2
                     guardar_settings(self.s)
         self.cliente = ClienteAPI(self.s, usr, clave)
         self._refrescar_api()
@@ -8011,6 +8053,20 @@ class Ventana(QMainWindow):
                 return
             filas, nuevas = res["filas"], res["nuevas"]
             aviso_total = aviso
+            subidas = [f for f in filas if f["antes"] is not None and f["ahora"] is not None
+                       and int(f["ahora"]) > int(f["antes"])]
+            if ctx.get("emitidos") and subidas:            # cambio v2.9.2: con emitidos, bajar una fila que subió
+                filas = [f for f in filas if f not in subidas]   # haría que el próximo comprobante repita el número
+                txt = (f"No se devuelven {len(subidas)} fila(s) que subieron ({ctx['info']['llave']}: "
+                       f"{', '.join(str(f['llave']) for f in subidas[:10])}): el API emitió {ctx['emitidos']} "
+                       "comprobante(s) y bajarlas repetiría esos números.")
+                self._log(txt + "\n", "info")
+                aviso_total += ("\n" if aviso_total else "") + txt
+                if not filas:
+                    self._limpiar_pendiente(ctx)
+                    self._sec_msg("Queda el aumento del API (hubo emitidos)", "ok")
+                    info(self, "Secuenciales", txt + f"\n\nCopia de respaldo: {ctx['copia']}")
+                    return
             if nuevas:
                 aviso_total += (("\n" if aviso_total else "") +
                                 f"Hay {len(nuevas)} fila(s) nuevas que no existian en la copia "
@@ -8311,7 +8367,7 @@ class Ventana(QMainWindow):
     def _enviar_uno(self, cli, it, n, total, ok, err, plan_it=None, sec=None):
         """Corre en el hilo de envío: no toca la interfaz ni los datos de la lista (eso va por en_ui).
         Con plan_it=(llave, número, clave_mapa): pone el secuencial, envia y verifica que el API lo uso."""
-        payload, sec_txt, foto = "", "", None
+        payload, sec_txt, foto, antes = "", "", None, None
         if plan_it:
             llave, num, clave_mapa = plan_it
             en_ui(self._log, f"[{n}/{total}] Poniendo el secuencial {num} en {sec['info']['llave']}={llave}"
@@ -8406,6 +8462,15 @@ class Ventana(QMainWindow):
                     cuerpo = (f"La fila {llave} quedo en {ahora} y se esperaba {num + 1}. Envio detenido para "
                               f"revisar. Respuesta: {cuerpo}")
                 sec_txt = f"sec {num} revisar"
+        if plan_it and antes is not None:              # nuevo v2.9.2: se devuelve ENSEGUIDA (como Pendientes), no al
+            try:                                       # final: si se cierra o se cae, el punto no queda con números viejos
+                despues = int(leer_secuencial(sec["conn"], sec["base"], sec["tabla"], sec["info"], llave))
+                if despues in (num, num + 1) and int(antes) > despues:   # solo si nadie más usó la fila
+                    asignar_secuencial(sec["conn"], sec["base"], sec["tabla"], sec["info"], llave, int(antes))
+                    en_ui(self._log, f"[{n}/{total}] {sec['info']['llave']}={llave}: devuelto a {antes}\n", "info")
+            except Exception as ex:
+                en_ui(self._log, f"[{n}/{total}] No se pudo devolver {sec['info']['llave']}={llave} a {antes} ahora "
+                                 f"({mensaje_sql(ex)}): se revisa al final con la copia.\n", "err")
         if self.carpeta_log:
             base = re.sub(r"[^\w\-]+", "_", f"{it['numero_comprobante']}_{it['id']}")
             try:
@@ -8473,6 +8538,8 @@ class Ventana(QMainWindow):
         extra = f"\n\nLog guardado en:\n{self.carpeta_log}" if self.carpeta_log else ""
         (info if not err else advertir)(self, "Envío terminado", f"Exitosos: {ok}\nCon error: {err}{extra}")
         if self.sec_copia:
+            self.sec_copia["emitidos"] = ok + sum(          # nuevo v2.9.2: con emitidos no se bajan filas que subieron
+                1 for r in self.resultados if "SIN RESPUESTA" in str(r.get("Estado", "")))   # (sin respuesta: pudo emitir)
             self._revisar_restauracion(self.sec_copia, f"Envio terminado (OK {ok} · error {err}).")
         elif self._ctx_aumento:
             ctx, self._ctx_aumento = self._ctx_aumento, None

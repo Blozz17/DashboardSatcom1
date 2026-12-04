@@ -43,7 +43,7 @@ from datetime import datetime
 
 import satcom_core as SC                                   # nuevo v1.12.1: núcleo común (ofuscación)
 
-VERSION = "1.12.1"                                         # cambio 1.12.1 (03/12/2026): ofuscación desde satcom_core. 1.12: ClaveTecnica/Pin de Colombia antes de enviar; v1.11: config arriba
+VERSION = "1.12.2"                                         # cambio 1.12.2 (03/12/2026): decide con el mensaje y la regla por pais (brujula: CR consecutivo usado, rechazos de contenido, ya en el ente), estados sin confirmar no se tocan, aviso de reintentos en bucle y de cheque repetido, reserva real con confirmacion, hora del pais. 1.12.1: ofuscación desde satcom_core. 1.12: ClaveTecnica/Pin de Colombia antes de enviar; v1.11: config arriba
 
 RUTA_APPSETTINGS = r"C:\MySatcom\Satcom.Api.Integracion\appsettings.json"
 PAISES = ("cr", "col", "ec", "pa", "pe", "hn", "py", "BOV2")
@@ -403,8 +403,8 @@ def secreto_de_bd(cn, nombre, ruc="", tf_num=None):
                 if not v:
                     continue
                 r = analizar(doc).get("ruc") or ""
-                if ruc and r and r != ruc:
-                    continue
+                if ruc and r != ruc and num != tf_num:     # cambio v1.12.2: de otra fila solo si es del MISMO emisor
+                    continue                               # (sin RUC podia traer la ClaveTecnica de otro -> FAD06)
             except Exception:
                 continue
             return v, "TRANSACCION_FE TF_NUM %s (%s)" % (num, que)
@@ -610,6 +610,37 @@ def buscar_transacciones(cn, cheque):
 RUTA_PENDIENTES = "api/Harmony/ProcesarComprobantesPendientes"     # Reenvio Simphony: reproceso nativo por TF_NUM
 REENVIAR, REPROCESAR, NADA = "REENVIAR", "REPROCESAR", "NADA"
 MIN_TRAMA = 500                                                 # requerimiento mas corto que esto no es confiable
+REPROCESOS_EN_BUCLE = 20                                        # nuevo v1.12.2: mas reintentos que esto = el servicio no lo saca
+ISO_PAIS = {506: "CR", 57: "CO", 593: "EC", 507: "PA", 591: "BO", 51: "PE", 504: "HN", 595: "PY"}
+NOMBRE_ENTE = {"CR": "Hacienda", "CO": "La DIAN", "EC": "El SRI", "BO": "El SIN", "PA": "La DGI"}
+
+
+def pais_del_documento(trama):
+    """nuevo v1.12.2: 'CR', 'CO'... segun <Pais> del requerimiento; '' si no lo trae o no se puede leer."""
+    try:
+        return ISO_PAIS.get(codigo_pais(analizar(trama).get("pais")), "") if (trama or "").startswith("<") else ""
+    except Exception:
+        return ""
+
+
+def _brujula(detalle, pais_iso, con_numero):
+    """nuevo v1.12.2: la regla por pais de la brujula (la misma de Pendientes) para el mensaje del ente. None si no hay
+    mensaje o la brujula no esta."""
+    if not (detalle or "").strip():
+        return None
+    try:
+        import brujula
+        return brujula.analizar_uno(detalle, pais_iso or "", "simphony", bool(con_numero), 1)
+    except Exception:
+        return None
+
+
+def _cr_otro(detalle):
+    try:
+        import doctor_tramas
+        return doctor_tramas.cr_consecutivo_usado(detalle) or ""
+    except Exception:
+        return ""
 
 
 def _decidir_base(fila, pais="cr"):
@@ -630,14 +661,36 @@ def _decidir_base(fila, pais="cr"):
     con_numero = bool(re.search(r"[1-9]", num_trama or numero))
     if estado == "0":
         return {"camino": NADA, "motivo": "Estado 0: ya autorizado, no se reenvia (duplicaria)", "mantener": False}
-    rechazo = re.search(r"(?i)rechaz", str(fila.get("estado_comprobante") or "") + " " + str(fila.get("mensaje") or ""))
-    if pais == "cr" and rechazo:
+    if estado not in ("1", "-1", "6", ""):            # nuevo v1.12.2: estado sin significado confirmado -> no se toca
+        return {"camino": NADA, "motivo": "Estado %s sin significado confirmado (solo 1 error, -1 pendiente y 6 ingresado se "
+                "trabajan): confirmar en mySatcom que no este autorizado antes de enviarlo a mano" % estado, "mantener": False}
+    detalle = " ".join(str(fila.get(k) or "").strip() for k in ("mensaje", "rechazo")).strip()   # nuevo v1.12.2
+    pais_doc = pais_del_documento(trama) or ISO_PAIS.get(codigo_pais(pais), "")
+    br = _brujula(detalle, pais_doc, con_numero)
+    if br and str(br.get("causa", "")).startswith("cr_consec"):   # nuevo v1.12.2: Hacienda ya tiene ese consecutivo
+        otro = _cr_otro(detalle)
+        return {"camino": REPROCESAR, "motivo": "Costa Rica: Hacienda ya tiene ese consecutivo; nunca se reenvia con el mismo "
+                "numero: reemitir con consecutivo nuevo (Reemision CR o reservalo en Secuencial)%s" % (
+                    "; corregir primero: %s" % otro[:160] if otro else ""), "mantener": False}
+    rechazo = re.search(r"(?i)rechaz", str(fila.get("estado_comprobante") or "") + " " + detalle)
+    if pais_doc == "CR" and rechazo:                  # cambio v1.12.2: el pais del documento, no solo el de la ruta
         return {"camino": REPROCESAR, "motivo": "Rechazado en CR: Hacienda no acepta la misma clave, va con consecutivo "
                                                   "nuevo (reservalo en Secuencial)", "mantener": False}
+    if br and br.get("accion") == "no_reenviar" and br.get("causa") == "ya_en_ente":    # nuevo v1.12.2
+        return {"camino": NADA, "motivo": "El ente ya lo tiene (%s): no se reenvia" % detalle[:120], "mantener": False}
+    if br and str(br.get("llego") or "").startswith("S") and br.get("accion") != "mismo":   # nuevo v1.12.2: rechazo de
+        mantener = not str(br.get("gasta_numero") or "").startswith("S") and pais_doc not in ("CO", "BO")   # contenido:
+        return {"camino": REPROCESAR, "motivo": "%s lo rechazo (%s): reenviar lo mismo vuelve a fallar; corregir el "   # reenviar
+                "documento y reprocesar %s" % (NOMBRE_ENTE.get(pais_doc, "El ente"), detalle[:140],     # igual no sirve
+                                               "con su mismo numero" if mantener else "con consecutivo nuevo"),
+                "mantener": mantener}
     completa = len(trama) >= MIN_TRAMA and trama.startswith("<Requerimiento") and bool(re.search(r"[1-9]", num_trama))
     if estado in ("1", "-1") and completa:
-        return {"camino": REENVIAR, "motivo": "Estado %s con requerimiento completo (numero %s): mismo numero y clave"
-                                               % (estado, num_trama), "mantener": True}
+        n = int(fila.get("reprocesos") or 0) if str(fila.get("reprocesos") or "").isdigit() else 0
+        return {"camino": REENVIAR, "motivo": "Estado %s con requerimiento completo (numero %s): mismo numero y clave%s"
+                                               % (estado, num_trama, (
+                    "; OJO: el servicio ya lo reintento %d veces: reenviarlo igual no lo arregla, revisar la causa" % n)
+                    if n >= REPROCESOS_EN_BUCLE else ""), "mantener": True}
     if not trama or trama.startswith("<Requerimiento/>"):
         por = "sin requerimiento (fallo antes de armarlo)"
     elif not trama.startswith("<Requerimiento"):
@@ -688,10 +741,26 @@ FORMATOS_FECHA = ((r"^\d{2}/\d{2}/\d{4} \d{2}:\d{2}:\d{2}$", "%d/%m/%Y %H:%M:%S"
                   (r"^\d{4}-\d{2}-\d{2}$", "%Y-%m-%d"))
 
 
-def fecha_a_hoy(req, ahora=None):
-    """nuevo v1.7: FechaEmision del requerimiento a la hora local del equipo, con el MISMO formato que trae (normalmente
-    dd/MM/yyyy HH:mm:ss). Limpia ClaveAcceso y NumeroAutorizacion (se generan de nuevo). Devuelve (req, vieja, nueva)."""
-    ahora = ahora or datetime.now()
+def hora_del_pais(pais_iso, ahora_utc=None):
+    """nuevo v1.12.2: hora local del pais del documento (UTC_PAIS del Doctor: CR -6, BO -4, CO/EC/PA -5); si no se
+    sabe el pais, la del equipo."""
+    try:
+        import doctor_tramas
+        desfase = doctor_tramas.UTC_PAIS.get(pais_iso or "")
+    except Exception:
+        desfase = None
+    if desfase is None:
+        return datetime.now()
+    from datetime import timedelta, timezone
+    return (ahora_utc or datetime.now(timezone.utc).replace(tzinfo=None)) + timedelta(hours=desfase)
+
+
+def fecha_a_hoy(req, ahora=None, pais=None):
+    """nuevo v1.7: FechaEmision del requerimiento a la hora local, con el MISMO formato que trae (normalmente
+    dd/MM/yyyy HH:mm:ss). Limpia ClaveAcceso y NumeroAutorizacion (se generan de nuevo). Devuelve (req, vieja, nueva).
+    cambio v1.12.2: la hora es la del pais del documento (o 'pais'), no la del equipo; tambien limpia EstadoComprobante,
+    FechaIN y FechaAutorizacion si vienen."""
+    ahora = ahora or hora_del_pais(pais_del_documento(req) or pais)
     raiz = ET.fromstring(req.encode("utf-8"))
     f = raiz.find("FechaEmision")
     if f is None:
@@ -700,7 +769,7 @@ def fecha_a_hoy(req, ahora=None):
     fmt = next((fm for rx, fm in FORMATOS_FECHA if re.match(rx, vieja)), "%d/%m/%Y %H:%M:%S")
     nueva = ahora.strftime(fmt)
     f.text = nueva
-    for c in ("ClaveAcceso", "NumeroAutorizacion"):
+    for c in ("ClaveAcceso", "NumeroAutorizacion", "EstadoComprobante", "FechaIN", "FechaAutorizacion"):   # cambio v1.12.2
         e = raiz.find(c)
         if e is not None:
             e.text = ""
@@ -728,22 +797,33 @@ def leer_filas(cn, entrada):
     v = str(entrada or "").strip()
     if not v:
         return None
-    sel = ("SELECT TOP (1) TF_NUM, TF_CHECK_NUM, TF_ESTADO, TF_NUMERO_DOCUMENTO, TF_ESTADO_COMPROBANTE, LEFT(TF_MENSAJE, 300),"
+    # cambio v1.12.2: mensaje completo, reintentos y motivo de rechazo de la respuesta (decidir los necesita); TOP 5 para
+    # avisar si el cheque (se reciclan) o el numero coinciden con mas de una fila
+    sel = ("SELECT TOP (5) TF_NUM, TF_CHECK_NUM, TF_ESTADO, TF_NUMERO_DOCUMENTO, TF_ESTADO_COMPROBANTE, LEFT(TF_MENSAJE, 2000),"
            " CAST(TF_TRAMA_SAT AS nvarchar(max)), CAST(TF_PAYLOAD_REQUEST AS nvarchar(max)), TF_ID_RESPUESTA, TF_CLAVE_ACCESO,"
-           " TF_FECHA_RESPUESTA, TF_ESTABLECIMIENTO, TF_PUNTO, TF_TIPO_DOCUMENTO FROM dbo.TRANSACCION_FE WITH (NOLOCK) WHERE ")
+           " TF_FECHA_RESPUESTA, TF_ESTABLECIMIENTO, TF_PUNTO, TF_TIPO_DOCUMENTO, TF_NUMERO_REPROCESOS,"
+           " CAST(TF_PAYLOAD_RESPONSE AS nvarchar(max)) FROM dbo.TRANSACCION_FE WITH (NOLOCK) WHERE ")
     cur = cn.cursor()
     if v.upper().startswith("TF:"):
         cur.execute(sel + "TF_NUM = ?", (int(v[3:]),))
     else:
         cur.execute(sel + "TF_CHECK_NUM = ? OR TF_NUMERO_DOCUMENTO = ? OR TF_GUID = ? ORDER BY TF_NUM DESC", (v, v, v))
-    r = cur.fetchone()
+    filas = cur.fetchall()
     cn.rollback()
-    if not r:
+    if not filas:
         return None
+    r = filas[0]
     return {"tf_num": r[0], "cheque": r[1], "estado": r[2], "numero": r[3], "estado_comprobante": r[4], "mensaje": r[5],
             "trama": (r[6] or "").strip(), "payload": (r[7] or "").strip(), "id_respuesta": (r[8] or "").strip(),
             "clave": (r[9] or "").strip(), "fecha_respuesta": r[10], "establecimiento": (r[11] or "").strip(),
-            "punto": (r[12] or "").strip(), "tipo": (r[13] or "").strip()}
+            "punto": (r[12] or "").strip(), "tipo": (r[13] or "").strip(), "reprocesos": r[14],
+            "rechazo": motivo_de_respuesta(r[15]), "otras": [x[0] for x in filas[1:]]}
+
+
+def motivo_de_respuesta(texto):
+    """nuevo v1.12.2: OraPayloadResponseRejectReason de TF_PAYLOAD_RESPONSE (lo que dijo el Api / el ente); '' si no hay."""
+    m = re.search(r"<OraPayloadResponseRejectReason>(.*?)</OraPayloadResponseRejectReason>", str(texto or ""), re.S)
+    return re.sub(r"\s+", " ", m.group(1)).strip()[:1500] if m else ""
 
 
 def numero_armado(fila):
@@ -843,6 +923,9 @@ def diagnosticar(cn, entradas, pais="cr", nuevo_numero=False, fecha_hoy=False):
     for e in dict.fromkeys(x.strip() for x in re.split(r"[\s,;]+", entradas or "") if x.strip()):
         fila = leer_filas(cn, e)
         d = decidir(fila, pais, nuevo_numero, fecha_hoy)
+        if fila and fila.get("otras"):                  # nuevo v1.12.2: cheques reciclados / numero repetido
+            d["motivo"] += "; OJO: '%s' tambien coincide con TF_NUM %s: si no es el %s, escribe TF:n" % (
+                e, ", ".join(map(str, fila["otras"])), fila["tf_num"])
         res.append({"entrada": e, "fila": fila, "tf_num": fila["tf_num"] if fila else "", "cheque": fila["cheque"] if fila else e,
                     "estado": fila["estado"] if fila else "", "numero": fila["numero"] if fila else "",
                     **identificadores(cn, fila), **d})
@@ -1523,6 +1606,17 @@ def gui():
                         self.QMessageBox.StandardButton.No) == self.QMessageBox.StandardButton.Yes:
                     repro = [dict(d, camino=REPROCESAR, mantener=not self.c_nuevo_num.isChecked())]
                     self.escribir("%s: confirmado reprocesar un comprobante ya autorizado." % d["entrada"])
+            if reenv and not self.c_ens_diag.isChecked():      # nuevo v1.12.2: se vuelve a leer justo antes del envio real
+                frescos = []
+                for d in reenv:
+                    fila = leer_filas(self._conn(), "TF:%s" % d["tf_num"])
+                    ahora = decidir(fila, self.c_pais.currentData())
+                    if ahora["camino"] != REENVIAR:
+                        self.escribir("%s (TF_NUM %s) cambio desde el diagnostico: %s. No se reenvia." % (
+                            d["entrada"], d["tf_num"], ahora["motivo"]))
+                    else:
+                        frescos.append(d)
+                reenv = frescos
             if reenv:
                 ids = [d["tf_num"] for d in reenv]
                 if self.c_ens_diag.isChecked():
@@ -1531,7 +1625,8 @@ def gui():
                                                "Se reprocesan con su mismo numero y clave. ¿Seguir?" % (self.e_api.text(), ids)
                                                ) == self.QMessageBox.StandardButton.Yes:
                     r = reenviar_pendientes(self.e_api.text(), ids)
-                    self.escribir("ProcesarComprobantesPendientes %s: HTTP %s %s" % (ids, r["http"], r["texto"][:300]))
+                    self.escribir("ProcesarComprobantesPendientes %s: HTTP %s %s" % (ids, r["http"],
+                                                                                     enmascarar_secretos(r["texto"][:300])))   # v1.12.2
             if repro:
                 d = repro[0]
                 if len(repro) > 1:
@@ -1573,7 +1668,7 @@ def gui():
                     raise ValueError("Para la fecha a hoy hace falta la plantilla PAYLOAD_TO_REQ (pestana Enviar).")
                 req = transformar(self.e_api.text(), self.c_pais.currentData(), f["payload"], plantilla_texto(plantilla), self.cfg)
                 origen = "payload transformado con %s" % os.path.basename(plantilla)
-            req, vieja, nueva = fecha_a_hoy(req)
+            req, vieja, nueva = fecha_a_hoy(req, pais=ISO_PAIS.get(codigo_pais(self.c_pais.currentData()), ""))   # v1.12.2
             self.t_doc.setPlainText(req); self.t_orig.setPlainText(f["payload"])
             self.cambios.append("FechaEmision %s -> %s (%s; ClaveAcceso limpia)" % (vieja, nueva, origen))
             self.analizar_doc()
@@ -1584,12 +1679,17 @@ def gui():
             doc, _ = decodificar(self.t_doc.toPlainText())
             tipo, est, pto = documento_para_reserva(analizar(doc), self.c_pais.currentData())
             ens = self.c_ens_diag.isChecked()
+            if not ens and self.QMessageBox.question(              # nuevo v1.12.2: igual que la pestana Secuencial
+                    self, "Reservar", "Cambio REAL en SECUENCIALES: reservar 1 numero de %s / %s / %s. ¿Seguir?" % (
+                        tipo, est, pto)) != self.QMessageBox.StandardButton.Yes:
+                raise ValueError("Reserva cancelada: no se toco SECUENCIALES.")
             try:
                 r = reservar(self._conn(), tipo, est, pto, 1, ensayo=ens)
             except Exception as ex:
                 raise ValueError("No se pudo reservar el secuencial %s / %s / %s: %s. No se envia." % (tipo, est, pto, str(ex).rstrip(".")))
             self.c_mantener.setChecked(False)
-            self.s_num.setValue(r["desde"])
+            self.s_num.setValue(0 if ens else r["desde"])      # cambio v1.12.2: el numero del ensayo no se reservo de
+            #                                                    verdad: no queda listo para un envio real (duplicaria)
             self.cambios.append("numero nuevo %d del secuencial %s / %s / %s%s" % (
                 r["desde"], tipo, est, pto, " (ENSAYO: reserva deshecha con ROLLBACK, el numero es ilustrativo)" if ens else " (RESERVADO)"))
 
@@ -2101,6 +2201,7 @@ def gui():
                     raise ValueError("No encuentro el numero original: usa un requerimiento con NumeroDocumento o "
                                      "traelo de la BD (TF_NUMERO_DOCUMENTO).")
                 self.escribir("Se mantiene el numero original %d." % numero)
+            self._num_efectivo = numero                                                # nuevo v1.12.2: lo que de verdad va
             pais = self.c_pais.currentData()
             secretos = self._secretos(doc, orig) if pais == "col" else None                         # v1.12
             return preparar_envio(doc, pais, numero, self.e_xslt.text().strip(), orig, secretos)
@@ -2159,7 +2260,9 @@ def gui():
                 raise ValueError("Envío real bloqueado: " + " ".join(bloqueos) + " (El modo prueba sí se puede usar.)")
             payload, xslt, avisos = self._preparar()
             texto = "%s por %s%s\nNumero: %s\n%s%s" % ("Envio en MODO PRUEBA" if prueba else "ENVIO REAL", self.e_api.text().rstrip("/"),
-                                                       "/" + RUTA_ENVIAR, self.s_num.value() or "lo saca el Api",
+                                                       "/" + RUTA_ENVIAR, getattr(self, "_num_efectivo", 0) or (   # cambio v1.12.2
+                                                           "lo saca el Api" + ("" if prueba else
+                                                                               " (GASTA un consecutivo de SECUENCIALES)")),
                                                        "".join("SE CAMBIA: %s\n" % c for c in self.cambios),
                                                        "\n".join("- " + a for a in avisos) or "")
             if self.QMessageBox.question(self, "Enviar", texto + "\n\n¿Enviar?") != self.QMessageBox.StandardButton.Yes:

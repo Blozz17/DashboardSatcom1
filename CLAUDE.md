@@ -140,7 +140,7 @@ bandeja del sistema, aviso urgente una vez al día (POR VENCER), «Seguir donde 
 | `satcom_sesion.py` | 1.1 | Modo portable, candado de solo lectura, perfil del servidor (`perfil_sesion.json`, sin claves), incidente del ticket, «Sanitizar y salir» |
 | `avisos_ui.py` | 1.0 | Estilo común de alertas (rojo/ámbar/verde) |
 | `kit_web\SatcomKit.html` (+ `armar_kit.py`, `plantilla_kit.html`, `LEEME_kit.txt`) | 0.1 | **Kit para el servidor del cliente** (Marriott/Hilton: no se puede instalar ni correr .ps1). Un solo HTML que se baja de **Zoho WorkDrive** y abre en Edge/Chrome sin internet: brújula, trama, mySatcom.config pegado, consultas de solo lectura para SSMS + pegar el resultado. `armar_kit.py` saca las reglas de los .py (nada se duplica a mano) y la página se autoprueba contra la brújula de Python. Tras cambiar reglas: `python kit_web\armar_kit.py` y subir el .html |
-| `satcom_core.py` | 1.1 | Núcleo común: `desofuscar`/`ofuscar` (y 2), `parsear_cadena`, `leer_llaves`, `leer_mysatcom_config`, `conectar_sql` (ODBC nuevo→viejo, rutas sin SQL Browser, python-tds), `conectar_dsn`. Lo usan Reprocesador 2.9.1, Diagnóstico 1.8.4, Reprocesador Simphony 1.12.1, Reemisión CR 1.4.1, cargar_logs_bd 1.0.1 (y por ellos Pendientes, conciliador, flip_rx, Diagnóstico de SP) |
+| `satcom_core.py` | 1.1 | Núcleo común: `desofuscar`/`ofuscar` (y 2), `parsear_cadena`, `leer_llaves`, `leer_mysatcom_config`, `conectar_sql` (ODBC nuevo→viejo, rutas sin SQL Browser, python-tds), `conectar_dsn`. Lo usan Reprocesador 2.9.2, Diagnóstico 1.8.5, Reprocesador Simphony 1.12.2, Reemisión CR 1.4.1, cargar_logs_bd 1.0.1 (y por ellos Pendientes, conciliador, flip_rx, Diagnóstico de SP) |
 | `visor_json.py` | 1.0 | JSON a pantalla completa: desofusca Base64, formatea, busca sin tildes ni mayúsculas, resalta todo, «3 de 12», Enter/F3/Shift+F3, Esc |
 | `informe_dia.py` | 1.2 | «Informe del día» HTML, «Para hoy, en este orden», tendencia; `Revision diaria.bat` / `Programar revision diaria.bat` (tarea programada de usuario) |
 | `seguimiento.py` | 1.2 | `seguimiento_<servidor>.json`: nuevos, resueltos, días que lleva |
@@ -190,7 +190,7 @@ En el proyecto de Claude además: `RESUMEN_DETALLADO.md` (26/11), `docs_satcom\`
 ## 5. Pruebas y compilación
 
 ### Pruebas
-- `Correr pruebas.bat` o `python pruebas\correr_todas.py` (unittest, solo Python). **Último resultado: 420 de 420 (03/12, firma con fe_fecha_vigencia_firma).**
+- `Correr pruebas.bat` o `python pruebas\correr_todas.py` (unittest, solo Python). **Último resultado: 440 de 440 (03/12, revisión a fondo de los reprocesadores).**
 - `python test_flip_rx.py` en la raíz: 48 de 48.
 - Smoke de interfaz en offscreen (`QT_QPA_PLATFORM=offscreen`). En la nube no hay libEGL: la GUI no se ve, por eso las pruebas reales van en la PC.
 - Si falla algo: re-correr solo lo que falló. Nuevas pruebas en archivos nuevos; no tocar las existentes (dos fijan `VERSION` de dashboard "3.10" y pendientes "1.2").
