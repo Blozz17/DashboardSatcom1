@@ -253,6 +253,8 @@ Las versiones reales salen de la línea `VERSION = …` de cada script.
   `TF_CLAVE_ACCESO` (50) trae el consecutivo completo y la cédula → sirve para buscar el número.
   Los 20 rechazados y 7 errores (sep–dic) tienen `TF_MENSAJE` NULL y `TF_PAYLOAD_RESPONSE` es la respuesta al POS (código 1, sin motivo):
   **el motivo del rechazo de Hacienda no está en fiscalDB**, solo en mySatcom (portal). PartnerId de la respuesta = `001-00003-04-0000031064` (con tipo).
+  **El .exe (PySide6 6.12 / Qt 6.12, Python 3.12) NO abre en el CAPS de MARINA**: Windows 10 Enterprise 2016 LTSB, build 14393 (1607)
+  → «DLL load failed while importing QtCore». Qt 6.12 pide Windows 10 1809+. Los CAPS de Simphony suelen ser LTSB 2016: hace falta una variante compatible (probar Qt más viejo).
   `TF_FECHA_RECEPCION` existe. «En proceso del Autorizador» 233 y creciendo (138 en nov): probablemente se quedó sin actualizar tras 12 consultas.
 - **Pendiente de confirmar:** código de referencia **16** «sustituye comprobante rechazado» (vigente desde 01/11/2026); Reemisión CR no agrega `InformacionReferencia`.
   También cédula jurídica alfanumérica en sociedades nuevas (Reemisión CR la marcaría como clave inválida, sin tocarla).
