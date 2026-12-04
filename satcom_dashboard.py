@@ -267,6 +267,10 @@ try:                                                     # nuevo v3.10: estado d
     import resumen_hoy as RH
 except ImportError:
     RH = None
+try:                                                     # nuevo v3.11 (03/12): estado del documento en la plataforma
+    import estado_documento as ED
+except ImportError:
+    ED = None
 
 
 def _ajustes():                                          # nuevo v3.1: QSettings en la sesión si es portable
@@ -2144,6 +2148,20 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
                 res = [dict(archivo="", ruta="", donde="error", detalle=str(ex), tono="bad")]
             self.listo.emit(res)
 
+    class HiloEstado(QThread):                                # nuevo v3.11 (03/12): estado del documento, solo lectura
+        listo = Signal(object)
+
+        def __init__(self, texto):
+            super().__init__()
+            self.texto = texto
+
+        def run(self):
+            try:
+                r = ED.consultar_estado(ED.consultor_de_config(), self.texto)
+            except Exception as ex:                       # sin config o sin BD: se dice, no se cae
+                r = dict(veredicto="No pude ver el estado en la plataforma: %s" % str(ex)[:160], tono="", lineas=[])
+            self.listo.emit(r)
+
     # ── ventana principal ──
     class Ventana(QMainWindow):
         VISTAS = (("modulos", "Inicio"), ("control", "Centro de control"), ("hoteles", "Hoteles"),
@@ -2626,6 +2644,14 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
             rc.setSpacing(6)
             self.res_titulo = QLabel("", objectName="inspTitulo")
             rc.addWidget(self.res_titulo)
+            self.res_estado = QLabel("")                              # nuevo v3.11 (03/12): estado en la plataforma
+            self.res_estado.setWordWrap(True)
+            self.res_estado.setVisible(False)
+            rc.addWidget(self.res_estado)
+            self.res_estado_tabla = tabla_nueva(["Dónde", "Estado", "Número", "Fecha", "Detalle", "Id"], (150, 230, 190, 130, 300))
+            self.res_estado_tabla.setMaximumHeight(200)
+            self.res_estado_tabla.setVisible(False)
+            rc.addWidget(self.res_estado_tabla)
             self.res_tabla = tabla_nueva(["Archivo", "Coincide en", "Detalle"], (260, 150))
             self.res_tabla.setMinimumHeight(160)
             self.res_tabla.setMaximumHeight(340)
@@ -3453,6 +3479,11 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
             self.buscar.clear()
             self.buscar.blockSignals(False)
             anotar(self.carpeta, "desofuscar", "%d trama(s) · %s" % (len(rutas), origen))
+            try:                                                       # nuevo v3.11 (03/12): estado del documento
+                with open(rutas[0], encoding="utf-8") as f:
+                    self.estado_documento(f.read(), aviso=True)
+            except (OSError, UnicodeDecodeError):
+                pass
             if len(rutas) == 1:
                 self.revisar(rutas[0])
             else:
@@ -3475,10 +3506,27 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
             """Ctrl+V en el buscador con varias líneas (la caja de una línea las perdería): trama o lista de folios."""
             if RH and RH.parece_trama(texto):
                 return self.trama_pegada(texto)
+            if ED and re.search(r"<(?:\w+:)?(NumeroDocumento|ClaveAcceso|IdRequerimiento)>", texto):   # nuevo v3.11: XML pegado
+                return self.trama_xml_pegada(texto)
             folios = RH.folios_de(texto) if RH else []
             if len(folios) >= 2:
                 return self.folios_pegados(folios)
             self.buscar.insert(" ".join(texto.split()))
+
+        def trama_xml_pegada(self, texto):                            # nuevo v3.11 (03/12)
+            """Requerimiento / DTO pegado en el buscador: dice en qué estado está ese documento en la plataforma."""
+            k = ED.claves_de_texto(texto)
+            self.buscar.blockSignals(True)
+            self.buscar.clear()
+            self.buscar.blockSignals(False)
+            self.ver(0)
+            self.res_titulo.setText("Trama pegada: documento %s%s" % (k.get("numero") or "(sin número)",
+                                                                       (" · emisor " + k["ruc"]) if k.get("ruc") else ""))
+            self.res_titulo.setStyleSheet("color: %s" % T["accent"])
+            self.res_tabla.setRowCount(0)
+            self._limpiar(self.res_acciones)
+            self._mostrar_insp(2)
+            self.estado_documento(texto)
 
         def folios_pegados(self, folios):
             """nuevo v3.10: varios folios de un ticket o de Excel → Pendientes con todos ellos, en un clic."""
@@ -3809,9 +3857,16 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
             if self.hilo and self.hilo.isRunning():
                 return self.decir("Ya hay una búsqueda en curso…")
             self.buscar.setText(aguja)
+            self.estado_documento(aguja)                               # nuevo v3.11 (03/12): estado en la plataforma
             archivos = archivos_para_buscar([self.carpeta], self.recientes())
             archivos = list(OrderedDict.fromkeys(archivos + archivos_simphony()))   # nuevo 3.10.1: no autorizados Simphony
             if not archivos:
+                if ED:                                                 # cambio v3.11: igual se ve el estado de la BD
+                    self.ver(0)
+                    self.res_titulo.setText("«%s»: no hay logs ni tramas locales; abajo, el estado en la BD" % aguja)
+                    self.res_tabla.setRowCount(0)
+                    self._limpiar(self.res_acciones)
+                    return self._mostrar_insp(2)
                 return self.aviso.mostrar("No hay logs ni tramas donde buscar: revisa algún archivo en la bandeja primero.", "warn", 6000)
             self.ver(0)
             self.res_titulo.setText("Buscando «%s» en %d archivos…" % (aguja, len(archivos)))
@@ -3821,6 +3876,37 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
             self.hilo.progreso.connect(lambda i, n, nom: self.l_busqueda.setText("%d/%d · %s" % (i + 1, n, nom[:28])))
             self.hilo.listo.connect(lambda res: self.mostrar_busqueda(aguja, res, len(archivos)))
             self.hilo.start()
+
+        def estado_documento(self, texto, aviso=False):              # nuevo v3.11 (03/12)
+            """Pedido de Julian: al buscar una factura o pegar una trama, el estado del comprobante en la plataforma
+            (autorizado, rechazado, en proceso, error, o que no está). Solo lectura, en un hilo aparte."""
+            if not ED:
+                return
+            import avisos_ui as AV
+            AV.aplicar(self.res_estado, "", "")
+            self.res_estado_tabla.setVisible(False)
+            self.res_estado.setText("Mirando el estado en la plataforma…")
+            self.res_estado.setStyleSheet("")
+            self.res_estado.setVisible(True)
+            h = HiloEstado(texto)
+            h.listo.connect(lambda r, a=aviso: self._estado_listo(r, a))
+            vivos = getattr(self, "_hilos_estado", [])            # se guardan hasta que terminan (sin deleteLater:
+            self._hilos_estado = [x for x in vivos if x.isRunning()] + [h]   # el objeto Qt borrado tumbaba la 2.ª búsqueda)
+            h.start()
+
+        def _estado_listo(self, r, aviso=False):
+            import avisos_ui as AV
+            AV.aplicar(self.res_estado, r.get("veredicto", ""), r.get("tono") or "")
+            lineas = r.get("lineas") or []
+            self.res_estado_tabla.setRowCount(0)
+            self.res_estado_tabla.setVisible(bool(lineas))
+            if lineas:
+                poner_filas(self.res_estado_tabla, [[l["donde"], l["estado"], l["numero"], l["cuando"], l["detalle"], l["id"]]
+                                                    for l in lineas], col_pastilla=1, mono=(2, 3, 5),
+                            tonos=[l["tono"] for l in lineas])
+            if aviso and r.get("veredicto"):                           # trama pegada: también abajo, que se vea
+                self.aviso.mostrar(r["veredicto"], r.get("tono") or "warn", 12000)
+            anotar(self.carpeta, "estado", r.get("veredicto", "")[:200])
 
         def mostrar_busqueda(self, aguja, res, n):
             self.l_busqueda.setText("")

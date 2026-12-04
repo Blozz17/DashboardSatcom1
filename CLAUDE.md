@@ -141,6 +141,7 @@ bandeja del sistema, aviso urgente una vez al día (POR VENCER), «Seguir donde 
 | `avisos_ui.py` | 1.0 | Estilo común de alertas (rojo/ámbar/verde) |
 | `kit_web\SatcomKit.html` (+ `armar_kit.py`, `plantilla_kit.html`, `LEEME_kit.txt`) | 0.1 | **Kit para el servidor del cliente** (Marriott/Hilton: no se puede instalar ni correr .ps1). Un solo HTML que se baja de **Zoho WorkDrive** y abre en Edge/Chrome sin internet: brújula, trama, mySatcom.config pegado, consultas de solo lectura para SSMS + pegar el resultado. `armar_kit.py` saca las reglas de los .py (nada se duplica a mano) y la página se autoprueba contra la brújula de Python. Tras cambiar reglas: `python kit_web\armar_kit.py` y subir el .html |
 | `satcom_core.py` | 1.1 | Núcleo común: `desofuscar`/`ofuscar` (y 2), `parsear_cadena`, `leer_llaves`, `leer_mysatcom_config`, `conectar_sql` (ODBC nuevo→viejo, rutas sin SQL Browser, python-tds), `conectar_dsn`. Lo usan Reprocesador 2.9.2, Diagnóstico 1.8.5, Reprocesador Simphony 1.12.2, Reemisión CR 1.4.1, cargar_logs_bd 1.0.1 (y por ellos Pendientes, conciliador, flip_rx, Diagnóstico de SP) |
+| `estado_documento.py` | 1.0 | Nuevo 03/12 (pedido de Julian). En el buscador (número, clave, IdComprobante, folio, trama ofuscada o XML pegado) dice el **estado en la plataforma**: `sat_comprobante.dbo.com_log_comprobante_xml.co_estatus` + catálogo `sat_catalogo.dbo.sc_vista_estados_documentos` (4/7/19 autorizado, 10/15 rechazado, 2/20/52 en proceso, 50/17/16 error); si no está, si llegó a FLIP (`log_tramas_flip`, `id_apiclient` = `co_id_externo`) o está en Simphony (`TRANSACCION_FE`). Solo lectura, conexión del mySatcom.config. CLI: `python estado_documento.py FE100003` |
 | `visor_json.py` | 1.0 | JSON a pantalla completa: desofusca Base64, formatea, busca sin tildes ni mayúsculas, resalta todo, «3 de 12», Enter/F3/Shift+F3, Esc |
 | `informe_dia.py` | 1.2 | «Informe del día» HTML, «Para hoy, en este orden», tendencia; `Revision diaria.bat` / `Programar revision diaria.bat` (tarea programada de usuario) |
 | `seguimiento.py` | 1.2 | `seguimiento_<servidor>.json`: nuevos, resueltos, días que lleva |
@@ -190,7 +191,7 @@ En el proyecto de Claude además: `RESUMEN_DETALLADO.md` (26/11), `docs_satcom\`
 ## 5. Pruebas y compilación
 
 ### Pruebas
-- `Correr pruebas.bat` o `python pruebas\correr_todas.py` (unittest, solo Python). **Último resultado: 440 de 440 (03/12, revisión a fondo de los reprocesadores).**
+- `Correr pruebas.bat` o `python pruebas\correr_todas.py` (unittest, solo Python). **Último resultado: 454 de 454 (03/12, estado del documento en el buscador).**
 - `python test_flip_rx.py` en la raíz: 48 de 48.
 - Smoke de interfaz en offscreen (`QT_QPA_PLATFORM=offscreen`). En la nube no hay libEGL: la GUI no se ve, por eso las pruebas reales van en la PC.
 - Si falla algo: re-correr solo lo que falló. Nuevas pruebas en archivos nuevos; no tocar las existentes (dos fijan `VERSION` de dashboard "3.10" y pendientes "1.2").
@@ -303,7 +304,11 @@ Después del arreglo del SP devolvió el cliente completo. Julian también revis
   Carpetas reales del Api Integraciones: `C:\MySatcom\Satcom.Api.Integracion\NoAuthorizedRequerimientosSAT` (archivos `RequerimientoSATSec_FE-<num>-dd-mm-aaaa-hh_mm_ss.xml`) y `\NoAuthorizedPayloads` (sin `\Api\`).
 - **Micros:** en el servidor Micros, SQL Central / Interactive SQL (SQL Anywhere 17), DSN ODBC `Micros`, tabla `DBA.DOCUMENTO`. Relanzar = `DOC_PROCESO_FE` de 1 a 0 en la fila correcta (por DOC_ID), COMMIT; el servicio MySatcomSender lo toma en ~1 min y el flag vuelve a 1 (eso solo no prueba éxito: confirmar en mySatcom).
   Pendientes de envío: `doc_proceso_fe = 0 AND doc_facturado = 1`. DOC_NUM = número de factura. La config del sender (`mysatcom.sender.service.exe.config`, appSettings DB_SERVIDOR/DB_USER/DB_PWD) se lee en tiempo de ejecución; **nunca guardar esas credenciales**.
-- **Después de cambios por SQL en mySatcom:** limpiar Redis/Memurai (`FLUSHALL`) o «Refrescar Caché» en la web, e `iisreset`.
+- **Dónde vive cada cosa (Julian, 03/12):** **Simphony**: el servicio de Satcom (Api Integraciones :8098, Swagger) corre en el **CAPS** de la propiedad,
+  que es la unidad más importante; ahí se procesa todo lo de Satcom y ahí suele estar la base (fiscalDB). **Opera**: en el servidor que designa el hotel
+  está el servicio de Satcom: **EnvioTramas** en las versiones nuevas y **Bridge** en las viejas (misma función); también los puertos del Swagger.
+  **Producción usa Redis, nunca Memurai** (Memurai solo en el lab). RabbitMQ: consola en el **15672**.
+- **Después de cambios por SQL en mySatcom:** limpiar Redis (Memurai solo en el lab) (`FLUSHALL`) o «Refrescar Caché» en la web, e `iisreset`.
 - Laboratorio de Julian: SQL `JAM\MSSQLSATCOM`, IIS SiteV5 9020, ApiV5 9011, ApiClientV5 9040, Api Integraciones 8098. Solo para pruebas sencillas: **manda producción**.
 
 ---
