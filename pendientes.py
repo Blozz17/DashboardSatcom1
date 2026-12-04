@@ -47,7 +47,7 @@ from datetime import datetime, timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-VERSION = "1.2"                                          # 1.2 02/12/2026 (noche): «¿Quedaron?» a los 1, 3 y 6 minutos del reenvío; seguimiento (nuevos / resueltos / días que lleva), informe HTML, firma; correo de cierre para el cliente (cierre.py). 1.1: blindaje (revisa justo antes de enviar, nunca sube un secuencial, devuelve enseguida, se detiene ante lo raro). 1.0: rediseño
+VERSION = "1.2"                                          # cambio 03/12/2026 (1.2.1, la cadena sigue en 1.2 porque una prueba la fija): también lee el portal mySatcom (errores, rechazos y recibidos sin respuesta hace 6 h), sin enviar solo. 1.2 02/12/2026 (noche): «¿Quedaron?» a los 1, 3 y 6 minutos del reenvío; seguimiento (nuevos / resueltos / días que lleva), informe HTML, firma; correo de cierre para el cliente (cierre.py). 1.1: blindaje (revisa justo antes de enviar, nunca sube un secuencial, devuelve enseguida, se detiene ante lo raro). 1.0: rediseño
 
 try:
     import satcom_sesion as SS
@@ -751,6 +751,96 @@ def confirmar_huecos(cli, huecos, nits, bills_fechas=None, tope=40, log=print):
     return out, n
 
 
+# nuevo 03/12/2026 (pedido de Julian): el portal mySatcom (sat_comprobante.dbo.com_log_comprobante_xml) como fuente.
+# Lo que está en error o rechazado en el portal no siempre se ve en log_tramas_flip (p. ej. «No fue posible generar el
+# documento electrónico», Error 50). Solo lectura. Nunca se envía solo desde aquí: queda para revisar / Reemisión CR.
+PAIS_TEL = {57: "CO", 506: "CR", 591: "BO", 593: "EC", 507: "PA"}
+
+
+def leer_portal(conn, dias=7):
+    """Intentos del portal de los últimos 'dias' (dict por fila, columnas en minúscula)."""
+    RP = _rp()
+    cols, filas = RP.consultar(conn, "sat_comprobante",
+                               "SELECT co_id_comprobante, co_id_emisor, co_num_comprobante, co_estatus, co_pais, co_hora_in, "
+                               "co_fecha_in, co_id_externo, LEFT(CAST(co_detalle AS nvarchar(max)), 400) AS co_detalle "
+                               "FROM dbo.com_log_comprobante_xml WITH (NOLOCK) "
+                               "WHERE co_fecha_in >= DATEADD(day, ?, CAST(GETDATE() AS date))", (-max(int(dias or 1), 1),))
+    return [dict(zip([str(c).lower() for c in cols], f)) for f in filas]
+
+
+def folios_flip(conn, dias=7):
+    """{id_apiclient: (folio, fecha_in)} y {folio: fecha_in del último intento} de log_tramas_flip (solo lectura).
+    En el portal co_id_externo = id_apiclient del intento de FLIP (visto en el lab 03/12)."""
+    RP = _rp()
+    _c, filas = RP.consultar(conn, "sat_logging", "SELECT CAST(id_apiclient AS varchar(50)), CAST(id_externo AS varchar(50)), "
+                                                  "fecha_in FROM dbo.log_tramas_flip WITH (NOLOCK) "
+                                                  "WHERE fecha_in >= DATEADD(day, ?, GETDATE())", (-max(int(dias or 1), 1) - 1,))
+    de, ultimo = {}, {}
+    for apic, folio, fecha in filas:
+        if not folio:
+            continue
+        f = str(fecha or "")
+        if apic:
+            de[str(apic)] = (str(folio), f)
+        if f > ultimo.get(str(folio), ""):
+            ultimo[str(folio)] = f
+    return de, ultimo
+
+
+def de_portal(filas, ya=(), nombres=None, ahora=None, flip=None):
+    """Pendientes del portal: por emisor + número, el último intento; fuera los que tienen un intento autorizado,
+    los que ya salieron de log_tramas_flip ('ya' = números), los que están en proceso hace menos de HORAS_REINTENTO
+    y (flip = folios_flip) los que Opera ya volvió a mandar después (folio con un intento más nuevo)."""
+    de_apic, ultimo_folio = flip or ({}, {})
+    import estado_documento as ED
+    nombres = nombres or ED.ESTADOS
+    grupos = OrderedDict()
+    for f in filas:
+        num = str(f.get("co_num_comprobante") or "").strip()
+        if num.strip("0-") == "":
+            continue
+        grupos.setdefault((str(f.get("co_id_emisor") or ""), num), []).append(f)
+    out = []
+    for (_emisor, num), intentos in grupos.items():
+        estados = [ED._int(x.get("co_estatus")) for x in intentos]
+        if any(e in ED.AUTORIZADOS for e in estados):
+            continue
+        if any(_mismo_numero(num, n) for n in ya if n):
+            continue
+        u = max(intentos, key=lambda x: (str(x.get("co_hora_in") or x.get("co_fecha_in") or ""),
+                                          str(x.get("co_id_comprobante") or "")))
+        cod = ED._int(u.get("co_estatus"))
+        cuando = str(u.get("co_hora_in") or u.get("co_fecha_in") or "")[:19]
+        folio, f_intento = de_apic.get(str(u.get("co_id_externo") or ""), ("", ""))
+        if folio and ultimo_folio.get(folio, "") > f_intento:   # Opera ya lo volvió a mandar: este intento quedó atrás
+            continue
+        nombre = nombres.get(cod, cod)
+        horas = _horas_desde(cuando, ahora)
+        if cod in ED.EN_CAMINO:
+            if horas is None or horas < HORAS_REINTENTO:
+                continue
+            msg = "Sigue en %s en el portal hace %d h (sin respuesta del ente)" % (nombre, int(horas))
+        else:
+            msg = "%s en el portal%s" % (nombre, (": " + str(u.get("co_detalle")).strip(" |")) if u.get("co_detalle") else "")
+        try:
+            pais = PAIS_TEL.get(int(u.get("co_pais")), "")
+        except (TypeError, ValueError):
+            pais = pais_de(u.get("co_pais"))
+        p = pendiente("portal", "PORTAL", msg, str(nombre), pais, id=u.get("co_id_comprobante"),
+                      id_externo=u.get("co_id_externo"), numero=num, fecha=cuando, intentos=len(intentos))
+        if cod in ED.EN_CAMINO:                           # recibido y sin respuesta: puede que el ente sí lo tenga
+            p.update(causa="sin_respuesta_ente", titulo_causa="En el portal sin respuesta del ente", accion=A_REVISAR,
+                     riesgos=[], explicacion="Lleva %d h recibido sin respuesta del ente. Ver en el portal el Detalle "
+                                             "Reporte (¿llegó al ente?) antes de reenviar: reenviarlo encima puede "
+                                             "duplicarlo." % int(horas))
+        elif p["accion"] in (A_MISMO, A_NUEVO, A_WEB):    # desde el portal nunca se envía solo
+            p.update(accion=A_REVISAR, riesgos=[],
+                     explicacion=p["explicacion"] + " Está en el portal (no en log_tramas_flip): reprocesarlo desde la "
+                                                    "web (Reproceso web) o con el Reprocesador, después de ver la causa.")
+        out.append(p)
+    return out
+
+
 def detectar(conn, dias=7, api=None, usuario_api="", clave_api="", log=print):
     """Todo lo pendiente desde la BD (solo lectura). Devuelve (pendientes, contexto)."""
     import conciliador as CC
@@ -764,7 +854,21 @@ def detectar(conn, dias=7, api=None, usuario_api="", clave_api="", log=print):
     res = CC.conciliar(filas, secs)
     pend = de_conciliacion(res, filas)
     log("   %d folio(s), %d hallazgo(s)" % (res.get("folios", 0), len(pend)))
-    ctx = dict(tabla_sec=tabla, folios=res.get("folios", 0), huecos_bill=0)
+    ctx = dict(tabla_sec=tabla, folios=res.get("folios", 0), huecos_bill=0, portal=0)
+    try:                                                 # nuevo 03/12: errores y rechazos del portal mySatcom
+        log("Leyendo el portal mySatcom (sat_comprobante)…")
+        ya = [p.get("numero") for p in pend] + [f.get("numero_comprobante") for f in filas
+                                                if str(f.get("estado") or "").strip() in ("2", "3")]
+        try:
+            flip = folios_flip(conn, dias)
+        except Exception:
+            flip = None
+        del_portal = de_portal(leer_portal(conn, dias), ya, flip=flip)
+        pend += del_portal
+        ctx["portal"] = len(del_portal)
+        log("   %d comprobante(s) en error o rechazados en el portal" % len(del_portal))
+    except Exception as ex:
+        log("   no se pudo leer el portal: %s" % str(ex)[:160])
     try:                                                 # v1.2: antes de que deje de facturar
         avisos = por_vencer(filas, secs, dias)
         pend += avisos

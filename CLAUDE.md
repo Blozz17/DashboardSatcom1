@@ -191,7 +191,7 @@ En el proyecto de Claude además: `RESUMEN_DETALLADO.md` (26/11), `docs_satcom\`
 ## 5. Pruebas y compilación
 
 ### Pruebas
-- `Correr pruebas.bat` o `python pruebas\correr_todas.py` (unittest, solo Python). **Último resultado: 458 de 458 (03/12, pruebas de escenarios en el lab).**
+- `Correr pruebas.bat` o `python pruebas\correr_todas.py` (unittest, solo Python). **Último resultado: 466 de 466 (03/12, Pendientes lee el portal).**
 - **Escenarios en el lab (03/12, Julian autorizó gastar secuenciales solo en su lab; el portal localhost:9020 no apunta al ente, basta con que llegue):**
   Opera número nuevo (FE100004) y mismo número llegan al portal ✔; blindaje «intento más nuevo del folio» ✔.
   Simphony: el POS entra por `POST /api/Harmony/col` (multipart `payloadSatcom`); sin ClaveTecnica responde código 3, **gasta el secuencial** y deja la fila en **TF_ESTADO 6 (Ingresado)**, que el servicio no toma ni `ProcesarComprobantesPendientes` mueve.
@@ -269,6 +269,9 @@ En el proyecto de Claude además: `RESUMEN_DETALLADO.md` (26/11), `docs_satcom\`
 
 ## 7. Pendientes: cómo decide (resumen)
 
+- **Portal (03/12):** también lee `sat_comprobante.dbo.com_log_comprobante_xml`: por número el último intento; salen errores/rechazos
+  y los recibidos sin respuesta del ente hace más de 6 h; se quitan los que tienen un intento autorizado, los que ya salieron de log_tramas_flip
+  y los de folios que Opera volvió a mandar (`co_id_externo` = `id_apiclient`). **Nunca se envían solos** (revisar o Reemisión CR).
 - Fuentes: `log_tramas_flip` (vía conciliador: POR REPROCESAR, SIN NUMERO, HUECO…), huecos de BillNo confirmados con `consultaTramasFiltro`
   (credenciales del API desde mySatcom.config, solo en memoria), web de mySatcom opcional; también `NoAuthorizedRequerimientosSAT` / `NoAuthorizedPayloads` de Simphony (en el buscador).
 - Agrupa por causa, aplica la regla del país, muestra vista previa y pide **un solo OK**.
