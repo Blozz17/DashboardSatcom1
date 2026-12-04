@@ -20,7 +20,7 @@
    (no tiene, por ejemplo, `brujula.py`, `micros_carga.py`, `reemision_cr.py`, `reprocesador_simphony.py`, `avisos_ui.py`).
    Antes de modificar un módulo, léelo de la PC.
 5. **Paquetes a la PC por anclas** (texto que se busca y se reemplaza, estilo `aplicar_n19.py`), no por número de línea ni sha,
-   porque varios hilos tocan los mismos archivos. Siempre con respaldo previo en `respaldo_nXX_AAAAMMDD\`.
+   porque varios hilos tocan los mismos archivos. El respaldo es git (Julian, 03/12): **no crear carpetas `respaldo_*`**; antes de cada paquete, el árbol limpio y commit.
    **Desde el 03/12 hay git local** (`C:\Program Files\Git\cmd\git.exe`, rama `main`, sin remoto): un commit por paquete
    y una etiqueta por paquete/.exe (`n33` = base). El `.gitignore` deja fuera claves, perfiles, datos de clientes, respaldos y el .exe.
    Nunca hacer push ni agregar remoto sin que Julian lo pida.
@@ -160,7 +160,7 @@ bandeja del sistema, aviso urgente una vez al día (POR VENCER), «Seguir donde 
 | `catalogo_bolivia.json` | — | Catálogo de Bolivia |
 | `trama_config.json` | — | Config por hotel para Tramas |
 | `bitacora.jsonl` | — | Historial de acciones (una línea JSON por acción) |
-| `aplicar_tema.py`, `agregar_rescate.py`, `version_exe.py` | — | Utilidades viejas / versión del .exe |
+| `version_exe.py` | — | Versión del .exe |
 
 ---
 
@@ -181,17 +181,18 @@ C:\Users\jaao-\Music\DashboardSatcom\
   test_flip_rx.py     pruebas de flip_rx (raíz, necesita datos\logs)
   datos\              pendientes\AAAAMMDD_HHMMSS\informe.html, capturas, tramas de prueba
   pendientes\, micros_carga\, RX_desde_BD\, reproceso_web\, sql\, fuentes\, ajustes\
-  respaldo_*\         un respaldo por cada paquete (respaldo_n18 … respaldo_n33, etc.)
-  cambios_nXX.json, aplicar_*.py   paquetes que se aplicaron a la PC
+  kit_web\, .venv_exe\ (para compilar)
   Construir exe.bat, Construir exe unico.bat, SatcomHerramientas.spec, version_satcom.txt, versiones_build.txt
-  SatcomHerramientas.exe, SHA256.txt, SatcomHerramientas_portable_20261201*.zip (portables viejos)
-  Documentos: LEEME.txt, LEEME_exe.txt, NOVEDADES_v3.1.md, REVISION_20261127.md, REVISION_NORMATIVA_20261202.md,
-              PROYECTO_SATCOM_estado_actual.md (corte 27/11), DOCUMENTACION_SATCOM_consolidada.md (27/11)
+  SatcomHerramientas.exe, SHA256.txt, SatcomHerramientas_20261203.zip (entrega)
+  Documentos: CLAUDE.md, APRENDIDO_DE_SARA.md, LEEME_exe.txt (lo cita Construir exe.bat)
 ```
+**Limpieza 03/12 (pedido de Julian):** se mandaron a la Papelera los `respaldo_*`, los portables del 01/12, build\, dist\,
+los `aplicar_*`/`cambios_*`, y los documentos viejos (LEEME.txt, NOVEDADES_v3.1, REVISION_*, PROYECTO_SATCOM_estado_actual,
+DOCUMENTACION_SATCOM_consolidada). Los que estaban en git se recuperan con `git show n33:<archivo>`.
 En el proyecto de Claude además: `RESUMEN_DETALLADO.md` (26/11), `docs_satcom\` (conocimiento de mySatcom y SARA),
 `casos\` (XML corregidos), videos de Micros (30/11 y 01/12).
 
-**Ojo:** `LEEME.txt` del PC está atrasado (dice paquete 3.5 y tema «Midnight Gold»). Las versiones reales salen de la línea `VERSION = …` de cada script.
+Las versiones reales salen de la línea `VERSION = …` de cada script.
 
 ---
 
@@ -215,7 +216,6 @@ En el proyecto de Claude además: `RESUMEN_DETALLADO.md` (26/11), `docs_satcom\`
 - `python test_flip_rx.py` en la raíz: 48 de 48.
 - Smoke de interfaz en offscreen (`QT_QPA_PLATFORM=offscreen`). En la nube no hay libEGL: la GUI no se ve, por eso las pruebas reales van en la PC.
 - Si falla algo: re-correr solo lo que falló. Nuevas pruebas en archivos nuevos; no tocar las existentes (dos fijan `VERSION` de dashboard "3.10" y pendientes "1.2").
-- Sobra `pruebas\test_reproceso_web_v21.py.bak` (no corre).
 
 ### Compilación (solo con OK de Julian)
 - `Construir exe.bat` (v3.4): crea `.venv_exe`, instala PyInstaller + PySide6-Essentials + pyodbc, **corre las pruebas y si falla no arma**
@@ -375,7 +375,7 @@ Después del arreglo del SP devolvió el cliente completo. Julian también revis
 7. Origen de las reglas `bo_sello_3min` y `ec_ruc_pruebas` (no están en fuentes oficiales).
 8. `log_tramas_flip.estado`: significado de cada valor sin confirmar (SARA no lo sabe; ver `APRENDIDO_DE_SARA.md`).
 9. Generador de trama de CR y EC en flip_rx (esperaba logs del OFIS); fiscalDB en MySQL necesitaría otro conector.
-10. `LEEME.txt` del PC desactualizado.
+10. (Resuelto 03/12: el `LEEME.txt` viejo se quitó.)
 
 ---
 
