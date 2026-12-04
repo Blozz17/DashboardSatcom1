@@ -43,7 +43,7 @@ from datetime import datetime
 
 import satcom_core as SC                                   # nuevo v1.12.1: núcleo común (ofuscación)
 
-VERSION = "1.12.2"                                         # cambio 1.12.2 (03/12/2026): decide con el mensaje y la regla por pais (brujula: CR consecutivo usado, rechazos de contenido, ya en el ente), estados sin confirmar no se tocan, aviso de reintentos en bucle y de cheque repetido, reserva real con confirmacion, hora del pais. 1.12.1: ofuscación desde satcom_core. 1.12: ClaveTecnica/Pin de Colombia antes de enviar; v1.11: config arriba
+VERSION = "1.12.3"                                         # cambio 1.12.3 (03/12/2026, lab): CodigoEmisor 0 ya no bloquea en falso, aviso de respuesta vacía del Api y de fila en estado 6 tras el envío real. 1.12.2: decide con el mensaje y la regla por pais (brujula: CR consecutivo usado, rechazos de contenido, ya en el ente), estados sin confirmar no se tocan, aviso de reintentos en bucle y de cheque repetido, reserva real con confirmacion, hora del pais. 1.12.1: ofuscación desde satcom_core. 1.12: ClaveTecnica/Pin de Colombia antes de enviar; v1.11: config arriba
 
 RUTA_APPSETTINGS = r"C:\MySatcom\Satcom.Api.Integracion\appsettings.json"
 PAISES = ("cr", "col", "ec", "pa", "pe", "hn", "py", "BOV2")
@@ -491,7 +491,18 @@ def enviar(base, pais, payload, xslt, es_prueba, cfg=None, xslt_resp=None):
     s, t = http("POST", _url(base, RUTA_ENVIAR), _dto(pais, payload, xslt, es_prueba, cfg or {}, xslt_resp),
                 "application/json; charset=utf-8", espera=180)
     cod, mot = leer_respuesta(t)
-    return {"http": s, "texto": t, "codigo": cod, "motivo": mot}
+    return {"http": s, "texto": t, "codigo": cod, "motivo": mot, "vacia": respuesta_vacia(t)}
+
+
+def respuesta_vacia(texto):
+    """nuevo 1.12.3: {"requerimiento":"","payloadResponse":""} = el Api no armó ni guardó nada (lab 03/12: cheque ya
+    procesado). Con HTTP 200 parecía un envío bueno."""
+    try:
+        j = json.loads(texto or "")
+    except (ValueError, TypeError):
+        return False
+    return isinstance(j, dict) and not str(j.get("requerimiento") or "").strip() \
+        and not str(j.get("payloadResponse") or "").strip()
 
 
 # =========================================================================== fiscalDB (SECUENCIALES / TRANSACCION_FE)
@@ -1017,6 +1028,8 @@ def choques_documento(info, cfg=None, pais_cfg=None):
         out.append(dict(bloquea=True, texto="Este documento es de %s y la configuración es de %s: no lo envíes con esta "
                                             "configuración (otro emisor/servidor)." % (PAIS_POR_CODIGO[pd], PAIS_POR_CODIGO[pc])))
     ed, ec = str((info or {}).get("emisor") or "").strip(), str((cfg or {}).get("emisor") or "").strip()
+    if not ed.strip("0"):                                # cambio 1.12.3: <CodigoEmisor>0</CodigoEmisor> = vacío (lab 03/12:
+        ed = ""                                          # bloqueaba en falso «emisor 0 vs SCOL» todo requerimiento de la BD)
     if ed and ec and ed.upper() != ec.upper():
         out.append(dict(bloquea=True, texto="El documento es del emisor %s y la configuración del emisor %s: no lo envíes "
                                             "con esta configuración." % (ed, ec)))
@@ -2270,6 +2283,10 @@ def gui():
             resp = plantilla_texto(self.e_resp.text().strip()) if self.e_resp.text().strip() else None
             r = enviar(self.e_api.text(), self.c_pais.currentData(), payload, xslt, prueba, self.cfg, resp)
             estado = "RECHAZO codigo %s: %s" % (r["codigo"], r["motivo"]) if r["motivo"] else ("HTTP %s codigo %s" % (r["http"], r["codigo"] or "-"))
+            if r.get("vacia"):                                                                   # nuevo 1.12.3
+                estado = ("el Api respondió VACÍO (HTTP %s): no armó ni guardó nada. Suele ser un cheque que ya procesó; "
+                          "revisa con Diagnosticar antes de repetir" % r["http"])
+                self._aviso(self.l_choque_env, "Envío sin efecto: " + estado, "warn")
             self.escribir("Envio %s: %s" % ("(prueba)" if prueba else "REAL", estado))
             ids = ids_de_respuesta(r["texto"])                                                   # nuevo v1.9
             if ids:
@@ -2282,6 +2299,9 @@ def gui():
                         d = {"cheque": fila["cheque"], "tf_num": fila["tf_num"], **identificadores(self._conn(), fila)}
                         self.escribir("Identificadores: %s%s" % (linea_identificadores(d), "" if d.get("id_req") else
                                       " (IdRequerimiento y CUFE aparecen cuando el ApiClient lo procesa: vuelve a Diagnosticar en un rato)"))
+                        if str(fila.get("estado")) == "6":                               # nuevo 1.12.3 (lab 03/12)
+                            self._aviso(self.l_choque_env, "TF_NUM %s quedó en estado 6 (Ingresado): el servicio no lo toma "
+                                        "solo y NO llegó al portal. Revisa el error del Api arriba." % fila["tf_num"], "warn")
                 except Exception as ex:
                     self.escribir("No pude leer los identificadores en la BD: %s" % ex)
             self.t_res.setPlainText("HTTP %s\n%s\n\n%s" % (r["http"], estado, enmascarar_secretos(r["texto"])))

@@ -36,7 +36,8 @@ RECHAZADOS = {3, 10, 15, 54, 57}                       # el ente fiscal lo devol
 EN_CAMINO = {2, 5, 6, 13, 20, 24, 28, 29, 33, 34, 38, 39, 40, 52, 53, 55, 56, 60}
 # el resto (errores de mySatcom: 0, 1, 11, 12, 16, 17, 18, 30, 50, 51...) -> error
 
-TF = {0: "OK (procesado)", 1: "error", -1: "pendiente de envío", 2: "enviado", 6: "error de contenido"}
+TF = {0: "OK (procesado)", 1: "error", -1: "pendiente de envío", 2: "enviado",
+      6: "ingresado: el servicio no lo toma solo"}       # 6 = Ingresado (reprocesador_simphony; lab 03/12: no avanza solo)
 
 
 def tono_de(codigo):
@@ -267,7 +268,7 @@ def consultar_estado(consultar, texto):
     elif simp:
         f = simp[0]
         e = _int(f.get("tf_estado"))
-        tono = "ok" if e == 0 else "bad" if e in (1, 6) else "warn"
+        tono = "ok" if e == 0 else "bad" if e == 1 else "warn"
         veredicto = "No está en esta plataforma: está en Simphony (TRANSACCION_FE) %s · %s" % (
             f.get("tf_numero_documento"), TF.get(e, e))
     else:
@@ -286,7 +287,7 @@ def consultar_estado(consultar, texto):
         e = _int(f.get("tf_estado"))
         lineas.append(dict(donde="Simphony", numero=str(f.get("tf_numero_documento") or ""),
                            estado="TF_ESTADO %s (%s)" % (e, TF.get(e, "?")), cuando="",
-                           detalle=_corto(f.get("tf_mensaje")), tono="ok" if e == 0 else "bad" if e in (1, 6) else "warn",
+                           detalle=_corto(f.get("tf_mensaje")), tono="ok" if e == 0 else "bad" if e == 1 else "warn",
                            id="TF_NUM %s · cheque %s" % (f.get("tf_num"), f.get("tf_check_num"))))
     return dict(claves=k, plataforma=plat, flip=flip, simphony=simp, veredicto=veredicto, tono=tono, lineas=lineas)
 
