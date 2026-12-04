@@ -1,6 +1,6 @@
 {
  "_leeme": "Reglas fiscales por pais que el Doctor de tramas (y por el, la aduana de Reprocesos) revisa antes de reenviar. Se editan aqui, sin tocar el codigo. tipo: presente | igual | distinto | prefijo | rango | edad_max_min | futura_min. pais: CO, EC, CR, PA, BO o * (todos). solo_no_autorizado: la regla no aplica a comprobantes ya autorizados. En titulo y detalle se puede usar {valor}, {prefijo}, {numero}, {inicio}, {fin}, {minutos}. fix: clave de correccion automatica del Doctor (opcional).",
- "version": 2,
+ "version": 3,
  "reglas": [
   {
    "id": "bo_sello_3min",
@@ -157,6 +157,24 @@
    "patron": "invalid child element '\\w+'.{0,200}(expected|esperad)",
    "causa": "El XML no cumple el XSD: falta un elemento obligatorio (el que dice 'expected'), casi siempre porque su dato llego vacio en el requerimiento, o esta fuera de orden.",
    "accion": "Buscar en el requerimiento el dato que alimenta el elemento esperado, llenarlo y reprocesar el INPUT con el mismo numero (no llego al ente)."
+  },
+  {
+   "pais": "*",
+   "patron": "subconsulta ha devuelto m[aá]s de un valor|subquery returned more than 1 value",
+   "causa": "FLIP: el id_apiclient de este envio ya lo uso otro folio de otra fecha; los SP leen flip_* solo por ese id, traen dos filas y fallan. No toco numero ni llego al ente (HRSJ 03/12/2026).",
+   "accion": "Reenviar el folio desde Opera (Cashiering > Folio History) para que llegue con otro id y escalar a Satcom (API.OFIS.FLIP repite el id). Diagnostico de SP lo confirma."
+  },
+  {
+   "pais": "*",
+   "patron": "Sin datos de resumen",
+   "causa": "FLIP: el SP de comprobante no devolvio resumen. Casi siempre es un folio en cero (flip_totalinfo.grossamount = 0): no hay nada que facturar.",
+   "accion": "Confirmar en Diagnostico de SP: si el folio esta en cero, no se reprocesa; si tenia cargos, revisar buckets y el SP de comprobante."
+  },
+  {
+   "pais": "*",
+   "patron": "VAL_ERROR.{0,80}identificaci[oó]n.{0,80}inv[aá]lid",
+   "causa": "FLIP: la identificacion del cliente en el perfil de Opera no es valida (tipo y largo no cuadran, guiones, 0/00/000). Fallo al armar el comprobante: no tomo numero.",
+   "accion": "Corregir la identificacion en el perfil de Opera y reenviar el folio desde Folio History."
   }
  ]
 }

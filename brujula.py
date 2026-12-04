@@ -23,7 +23,7 @@ import re
 import sys
 from collections import OrderedDict
 
-VERSION = "1.0"
+VERSION = "1.1"  # cambio 1.1 (03/12/2026): errores de los SP de FLIP (id_apiclient repetido, sin datos de resumen, VAL_ERROR) no toman numero
 
 try:
     import satcom_theme as ST
@@ -170,6 +170,8 @@ def analizar_uno(msg, pais="", origen="bd", tiene_numero=True, veces=1):
              PN.A_MISMO: "No: mismo número", PN.A_WEB: "No: el mismo documento"}.get(accion, "—")
     if accion == PN.A_REVISAR and p["causa"] == "validacion" and p.get("llego") is False and tiene_numero:
         gasta = "No: mismo número (no llegó al ente)"     # n31: se corrige el dato y se reprocesa con el mismo número
+    if p["causa"] in ("id_repetido", "folio_cero") or (p["causa"] == "identificacion" and "VAL_ERROR" in msg.upper()):
+        gasta = "No: falló al armar el comprobante (FLIP), no tomó número"    # nuevo 1.1 (HRSJ 03/12)
     if p["causa"] == "diferencias_pago":                 # n32: SRI 52, se corrige y se reenvía con el mismo secuencial
         gasta = "No: mismo secuencial (Ecuador)" if pais == "EC" else "—"
     llego = {True: "Sí, el ente lo rechazó", False: "No llegó al ente"}.get(p.get("llego"), "No se sabe")

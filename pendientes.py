@@ -90,6 +90,10 @@ TITULO_ACCION = OrderedDict([
 
 # ---- causas, en orden de prioridad: (clave, título, patrón, llegó al ente)
 CAUSAS = [
+    # nuevo (HRSJ 03/12/2026): errores de los SP de FLIP (log_tramas_flip estado 3) que no llegan al ente ni toman número
+    ("id_repetido", "id_apiclient repetido: el SP trae dos filas",
+     r"subconsulta ha devuelto m[aá]s de un valor|subquery returned more than 1 value", False),
+    ("folio_cero", "Sin datos de resumen (¿folio en cero?)", r"Sin datos de resumen", False),
     ("timeout", "Timeout del SP o del API",
      r"time\s*out|timed\s*out|tiempo de espera|Execution Timeout|CommandTimeout|SqlException.*-2\b", False),
     ("conexion", "Sin conexión con el ente o el API",
@@ -241,6 +245,14 @@ def regla_pais(pais, causa, llego, tiene_numero=True, origen="bd"):
         return A_REVISAR, "Falla de configuración (no del documento): corregirla primero y luego reprocesar."
     if causa == "diferencias_pago":                      # n32: nunca automático (ec_total bajaría el total)
         return A_REVISAR, explicar_diferencias("", pais)
+    if causa == "id_repetido":                           # nuevo (HRSJ 03/12/2026)
+        return A_OPERA, ("El id_apiclient de este envío ya lo usó otro folio de otra fecha: los SP leen flip_* solo por "
+                         "ese id y traen dos filas. No es del SP ni toma número: reenviar el folio desde Opera (Cashiering > "
+                         "Folio History) y escalar a Satcom (API.OFIS.FLIP repite el id). Ver en Diagnóstico de SP.")
+    if causa == "folio_cero":                            # nuevo (HRSJ 03/12/2026)
+        return A_REVISAR, ("Abrir el folio en Diagnóstico de SP: si es un folio en cero (flip_totalinfo.grossamount = 0) "
+                           "no hay nada que facturar y no se reprocesa; si tenía cargos, el SP de comprobante no los "
+                           "encontró (revisar buckets/SP).")
     if causa == "identificacion":
         return A_PERFIL, ("Corregir el tipo o número de identificación en el perfil de Opera (sin guiones ni puntos; "
                           "extranjero con pasaporte) y reenviar el folio.")
