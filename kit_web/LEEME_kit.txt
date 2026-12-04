@@ -1,4 +1,4 @@
-SATCOM KIT (0.2, 03/12/2026) - para trabajar en el servidor del cliente sin instalar nada
+SATCOM KIT (0.3, 03/12/2026) - para trabajar en el servidor del cliente sin instalar nada
 ================================================================================================
 
 QUE ES

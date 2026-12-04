@@ -860,14 +860,24 @@ let intentos = 0;
 async function entrar() {
   const msg = $("candado_msg"); msg.textContent = "Revisando…";
   try {
-    if (await claveOk($("clave").value)) { sessionStorage.setItem("satcom_kit", "1"); $("candado").remove(); return; }
+    if (await claveOk($("clave").value)) { try { sessionStorage.setItem("satcom_kit", "1"); } catch (e) { /* sin almacenamiento */ } $("candado").remove(); return; }
     intentos++; msg.textContent = `Clave incorrecta (${intentos}).`;
     if (intentos >= 5) { $("entrar").disabled = true; setTimeout(() => { $("entrar").disabled = false; intentos = 0; }, 30000); msg.textContent = "Espera 30 s."; }
   } catch (e) { msg.textContent = e.message; }
 }
+if (!D) {                                            // nuevo kit 0.2: la plantilla abierta por error (03/12, Julian)
+  $("candado").querySelector(".card").innerHTML = franja("rojo", "Este archivo es la PLANTILLA, no el Kit",
+    "Abre kit_web\\SatcomKit.html (lo arma python kit_web\\armar_kit.py). Esta página no tiene las reglas y no puede abrir.");
+  throw new Error("plantilla_kit.html abierta directo");
+}
 iniciar();
-if (sessionStorage.getItem("satcom_kit") === "1") $("candado").remove();
-else { $("entrar").onclick = entrar; $("clave").onkeydown = e => e.key === "Enter" && entrar(); $("clave").focus(); }
+// cambio kit 0.3 (03/12, Julian «no me deja escribir»): el onkeydown devolvía false en toda tecla que no fuera Enter
+// (e.key === "Enter" && entrar()) y eso cancela la tecla: no se podía escribir la clave. Ahora no devuelve nada.
+// Y sessionStorage puede estar deshabilitado (políticas del navegador): si falla, se pide la clave igual.
+let yaEntro = false;
+try { yaEntro = sessionStorage.getItem("satcom_kit") === "1"; } catch (e) { yaEntro = false; }
+if (yaEntro) $("candado").remove();
+else { $("entrar").onclick = entrar; $("clave").addEventListener("keydown", e => { if (e.key === "Enter") entrar(); }); $("clave").focus(); }
 </script>
 </body>
 </html>
