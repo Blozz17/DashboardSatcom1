@@ -16,7 +16,7 @@ sale del mySatcom.config y vive en memoria.
 import json
 import re
 
-VERSION = "1.0"
+VERSION = "1.0.1"                                        # 1.0.1 (03/12): textos de Simphony más claros; 6 = Ingresado
 
 # Catálogo de estados (sat_catalogo.dbo.sc_vista_estados_documentos, lab 6.5.3). Se usa si la vista no se puede leer.
 ESTADOS = {0: "EstadoDocumento", 1: "NoExisteDocumento", 2: "RecibidoAut", 3: "Devuelta", 4: "Autorizado", 5: "RecibidoFTP",
@@ -36,7 +36,7 @@ RECHAZADOS = {3, 10, 15, 54, 57}                       # el ente fiscal lo devol
 EN_CAMINO = {2, 5, 6, 13, 20, 24, 28, 29, 33, 34, 38, 39, 40, 52, 53, 55, 56, 60}
 # el resto (errores de mySatcom: 0, 1, 11, 12, 16, 17, 18, 30, 50, 51...) -> error
 
-TF = {0: "OK (procesado)", 1: "error", -1: "pendiente de envío", 2: "enviado",
+TF = {0: "procesado", 1: "error", -1: "pendiente de envío", 2: "enviado",
       6: "ingresado: el servicio no lo toma solo"}       # 6 = Ingresado (reprocesador_simphony; lab 03/12: no avanza solo)
 
 
@@ -286,7 +286,7 @@ def consultar_estado(consultar, texto):
     for f in simp:
         e = _int(f.get("tf_estado"))
         lineas.append(dict(donde="Simphony", numero=str(f.get("tf_numero_documento") or ""),
-                           estado="TF_ESTADO %s (%s)" % (e, TF.get(e, "?")), cuando="",
+                           estado="%s (TF_ESTADO %s)" % (TF.get(e, "estado desconocido"), e), cuando="",
                            detalle=_corto(f.get("tf_mensaje")), tono="ok" if e == 0 else "bad" if e == 1 else "warn",
                            id="TF_NUM %s · cheque %s" % (f.get("tf_num"), f.get("tf_check_num"))))
     return dict(claves=k, plataforma=plat, flip=flip, simphony=simp, veredicto=veredicto, tono=tono, lineas=lineas)

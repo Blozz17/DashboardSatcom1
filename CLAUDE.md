@@ -77,7 +77,10 @@
 (`subprocess.Popen`). Se abre con `Abrir dashboard.bat` o `python satcom_dashboard.py` (`--sin-animacion` para escritorio remoto),
 o con el .exe `SatcomHerramientas.exe` (que pide la clave).
 
-### Inicio actual (v3.11 en código, la cadena `VERSION` sigue en "3.10" porque una prueba la fija)
+### Inicio actual (v3.12 en código, la cadena `VERSION` sigue en "3.10" porque una prueba la fija)
+**v3.12 (03/12, bloque 1 de diseño):** franja fija bajo las pestañas con el modo (rojo «ENVÍOS REALES PERMITIDOS» / verde «Solo lectura»; clic alterna el candado),
+buscador compacto (sin chips de sugerencias; recientes y pista se ocultan dentro de un sistema), en la búsqueda sale **primero el estado** del documento y luego los archivos,
+Control/Hoteles/Checklist/Bitácora se reacomodan en pantallas angostas (nada cortado a ~800 px), textos más claros. Bloque 2 (ítems 3, 6, 8, 9, 10) sin hacer.
 Pregunta **«¿De qué quieres trabajar hoy?»** con 4 tarjetas de sistema (teclas 1–4). Dentro de cada sistema salen primero
 **Pendientes** y **«¿Qué hago con este rechazo?»** (están en todos), y luego las herramientas de ese sistema.
 «Más» ya no se muestra (la clave `mas` existe solo por pruebas viejas). Las redundantes quedan **solo en Ctrl+K**.

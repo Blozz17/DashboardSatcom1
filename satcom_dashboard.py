@@ -1853,6 +1853,9 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
             self.setMinimumWidth(150)
             self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
+        def sizeHint(self):                                  # v3.12: van en una fila que baja de línea (Flujo)
+            return QSize(190, 84)
+
         def poner(self, numero, nota="", color=None):
             self.numero, self.nota = str(numero), nota
             if color:
@@ -2203,6 +2206,14 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
             self.raya = Raya(self.fondo)
             col.addWidget(self.raya)
             col.addSpacing(8)
+            self.franja_envios = QPushButton("")                       # nuevo v3.12 (03/12): el candado, a la vista
+            self.franja_envios.setCursor(Qt.CursorShape.PointingHandCursor)
+            self.franja_envios.setToolTip("Clic para cambiarlo. Con el candado puesto ningún módulo envía al API ni cambia secuenciales")
+            self.franja_envios.clicked.connect(lambda _=False: self.alternar_candado())
+            self.franja_envios.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+            self.franja_envios.hide()
+            col.addWidget(self.franja_envios)
+            col.addSpacing(6)
             self.pila = QStackedWidget()
             self.pila.addWidget(self._vista_modulos())
             self.pila.addWidget(self._vista_control())
@@ -2251,7 +2262,8 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
             tit.setSpacing(3)
             self.titulo = QLabel("Centro de herramientas", objectName="titulo")
             tit.addWidget(self.titulo)
-            self.subtitulo = QLabel("SatcomLa  ·  Facturación electrónica  ·  Opera / FLIP / mySatcom", objectName="suave")
+            self.subtitulo = QLabel("SatcomLa  ·  Facturación electrónica", objectName="suave")   # v3.12: se cortaba
+            self.subtitulo.setToolTip("Opera · Simphony · Micros · Servidor y mySatcom")
             tit.addWidget(self.subtitulo)
             self.resumen = QLabel("", objectName="suave")
             tit.addWidget(self.resumen)
@@ -2563,11 +2575,11 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
             caja.setProperty("activa", False)
             self.caja_bandeja = caja
             col = QVBoxLayout(caja)
-            col.setContentsMargins(24, 20, 24, 20)
-            col.setSpacing(10)
+            col.setContentsMargins(20, 14, 20, 14)                    # cambio v3.12: más compacta
+            col.setSpacing(8)
             col.addWidget(QLabel("¿Qué te llegó?", objectName="bandejaTitulo"))
-            self.l_pista = QLabel("Pega un número (bill, folio, IdRequerimiento, IdExterno) o suelta aquí un log del OFIS, "
-                                  "un RX, una trama, varios archivos o una carpeta.", objectName="suave")
+            self.l_pista = QLabel("Un número, folio o trama, o suelta aquí un log, un RX, archivos o una carpeta.",
+                                  objectName="suave")                   # cambio v3.12: una línea
             self.l_pista.setWordWrap(True)
             col.addWidget(self.l_pista)
             fila = QHBoxLayout()
@@ -2578,8 +2590,11 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
             self.buscar.textChanged.connect(self._buscar_cambio)        # nuevo v3.10: pegarla basta (sin Enter)
             self.buscar.setMinimumWidth(200)
             self.buscar.setMaximumWidth(640)
-            self.buscar.setToolTip("BillNo, IdRequerimiento, número fiscal, IdExterno o FiscalFolioId: lo busca en los logs y tramas recientes.\n"
-                                   "También puedes pegar una trama ofuscada de log_tramas_flip: la desofusca y la revisa.")
+            self.buscar.setToolTip("BillNo, IdRequerimiento, número fiscal, IdExterno o FiscalFolioId: dice su estado en la "
+                                   "plataforma y lo busca en los logs y tramas recientes.\n"
+                                   "También puedes pegar una trama (ofuscada o XML) o varios folios.\n"
+                                   "Si sueltas: log del OFIS → Extractor RX · trama rechazada → Doctor · "
+                                   "Excel de números → Reproceso web · carpeta de XML → Reenviar XML sueltos")
             self.buscar.returnPressed.connect(lambda: self.buscar_global(self.buscar.text()))
             fila.addWidget(self.buscar, 1)
             b = QPushButton("Buscar", objectName="primario")
@@ -2594,12 +2609,9 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
             self.l_busqueda.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
             fila.addWidget(self.l_busqueda, 1)
             col.addLayout(fila)
-            caja_sug, sug = caja_flujo(8, 6)
-            for t in ("Log del OFIS → Extractor RX", "Trama rechazada → Doctor", "Excel de números → Reproceso web",
-                      "Carpeta de XML → Reenviar XML sueltos"):
-                sug.addWidget(QLabel(t, objectName="sugerencia"))
-            col.addWidget(caja_sug)
+            # cambio v3.12: las 4 sugerencias («Log del OFIS → Extractor RX»…) pasaron al tooltip del buscador
             caja_rec, self.recientes_fila = caja_flujo(6, 6)   # cambio v3.1: los recientes bajan de línea
+            self.caja_recientes = caja_rec                      # v3.12: se esconde dentro de un sistema
             col.addWidget(caja_rec)
             self.insp_pila = QStackedWidget()
             self.insp_pila.hide()
@@ -2643,15 +2655,17 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
             rc.setContentsMargins(0, 6, 0, 0)
             rc.setSpacing(6)
             self.res_titulo = QLabel("", objectName="inspTitulo")
-            rc.addWidget(self.res_titulo)
+            self.res_titulo.setWordWrap(True)
             self.res_estado = QLabel("")                              # nuevo v3.11 (03/12): estado en la plataforma
             self.res_estado.setWordWrap(True)
             self.res_estado.setVisible(False)
-            rc.addWidget(self.res_estado)
-            self.res_estado_tabla = tabla_nueva(["Dónde", "Estado", "Número", "Fecha", "Detalle", "Id"], (150, 230, 190, 130, 300))
+            rc.addWidget(self.res_estado)                             # cambio v3.12: el estado va primero
+            self.res_estado_tabla = tabla_nueva(["Estado", "Dónde", "Fecha", "Número", "Detalle", "Id"], (210, 150, 130, 180, 300))
+            self.res_estado_tabla.setSortingEnabled(False)            # v3.12: en el orden en que llega (portal primero)
             self.res_estado_tabla.setMaximumHeight(200)
             self.res_estado_tabla.setVisible(False)
             rc.addWidget(self.res_estado_tabla)
+            rc.addWidget(self.res_titulo)                             # v3.12: lo de los archivos, después
             self.res_tabla = tabla_nueva(["Archivo", "Coincide en", "Detalle"], (260, 150))
             self.res_tabla.setMinimumHeight(160)
             self.res_tabla.setMaximumHeight(340)
@@ -2685,19 +2699,21 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
             self.l_control_sub = QLabel("", objectName="suave")
             izq.addWidget(self.l_control_sub)
             cab.addLayout(izq, 1)
+            col.addLayout(cab)
+            caja_b, botones = caja_flujo(8, 8)                       # cambio v3.12: en angosto bajan de línea
             b = QPushButton("Agregar logs al radar…", objectName="secundario")
             b.clicked.connect(self.agregar_logs_radar)
-            cab.addWidget(b, 0, Qt.AlignmentFlag.AlignTop)
+            botones.addWidget(b)
             b = QPushButton("Actualizar", objectName="secundario")
             b.clicked.connect(self.refrescar_control)
-            cab.addWidget(b, 0, Qt.AlignmentFlag.AlignTop)
+            botones.addWidget(b)
             b = QPushButton("Pantalla completa", objectName="secundario")
             b.setToolTip("F11 · Esc para salir")
             b.clicked.connect(self.pantalla_completa)
-            cab.addWidget(b, 0, Qt.AlignmentFlag.AlignTop)
-            col.addLayout(cab)
-            kp = QHBoxLayout()
-            kp.setSpacing(10)
+            botones.addWidget(b)
+            col.addWidget(caja_b)
+            caja_k, kp = caja_flujo(10, 10)                          # cambio v3.12: los KPI también
+            col.addWidget(caja_k)
             self.kpi = {}
             for clave, etiqueta, color in (("logs", "Logs en el radar", None), ("folios", "Folios", None),
                                            ("rech", "Rechazados", "bad"), ("abiertos", "Módulos abiertos", "accent"),
@@ -2705,7 +2721,6 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
                 k = Kpi(etiqueta, color)
                 self.kpi[clave] = k
                 kp.addWidget(k)
-            col.addLayout(kp)
             col.addWidget(QLabel("Radar de rechazos por hotel y día", objectName="seccion"))
             self.radar_tabla = tabla_nueva(["Hotel", "Día", "Folios", "Aceptados", "Rechazados", "vs día anterior", "Motivo principal", "Logs"],
                                            (110, 100, 70, 90, 100, 120, 330))
@@ -2734,24 +2749,25 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
             col = QVBoxLayout(w)
             col.setContentsMargins(0, 14, 0, 14)
             col.setSpacing(12)
-            cab = QHBoxLayout()
+            caja_c, cab = caja_flujo(10, 8)                          # cambio v3.12: en angosto baja de línea
             self.hot_sub = QLabel("", objectName="suave")
             cab.addWidget(QLabel("Propiedades configuradas para tramas", objectName="seccion"))
-            cab.addSpacing(10)
-            cab.addWidget(self.hot_sub, 1)
+            cab.addWidget(self.hot_sub)
             b = QPushButton("Abrir trama_config.json", objectName="secundario")
             b.clicked.connect(lambda: self.hot_ruta and os.path.isfile(self.hot_ruta) and QDesktopServices.openUrl(QUrl.fromLocalFile(self.hot_ruta)))
             cab.addWidget(b)
             b = QPushButton("Actualizar", objectName="secundario")
             b.clicked.connect(self.refrescar_hoteles)
             cab.addWidget(b)
-            col.addLayout(cab)
+            col.addWidget(caja_c)
             self.hot_tabla = tabla_nueva(["Hotel", "Vigencia", "Tipo", "Prefijo", "Resolución", "Vence", "Secuencia", "Emisor", "Estab.", "Razón social"],
                                          (90, 170, 100, 70, 140, 100, 150, 70, 60))
             self.hot_tabla.setMinimumHeight(300)
             col.addWidget(self.hot_tabla, 1)
-            col.addWidget(QLabel("Las resoluciones salen de TRAMA_CONFIG en flip_rx.py y de trama_config.json (se llena con "
-                                 "\"Crear config desde trama\"). Amarillo: vence en 60 días o menos. Rojo: ya venció.", objectName="pista"))
+            nota = QLabel("Las resoluciones salen de TRAMA_CONFIG en flip_rx.py y de trama_config.json (se llena con "
+                          "\"Crear config desde trama\"). Amarillo: vence en 60 días o menos. Rojo: ya venció.", objectName="pista")
+            nota.setWordWrap(True)                                     # v3.12: no se corta en angosto
+            col.addWidget(nota)
             self.hot_ruta = ""
             return area
 
@@ -2760,14 +2776,8 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
             col = QVBoxLayout(w)
             col.setContentsMargins(0, 14, 0, 14)
             col.setSpacing(12)
-            cab = QHBoxLayout()
+            caja_c, cab = caja_flujo(10, 8)                          # cambio v3.12: en angosto baja de línea
             cab.addWidget(QLabel("Checklist de reproceso", objectName="seccion"))
-            cab.addSpacing(14)
-            self.chk_grupo = QButtonGroup(self)
-            self.chk_botones = QHBoxLayout()
-            self.chk_botones.setSpacing(6)
-            cab.addLayout(self.chk_botones)
-            cab.addStretch(1)
             b = QPushButton("Reiniciar marcas", objectName="secundario")
             b.clicked.connect(self.reiniciar_checklist)
             cab.addWidget(b)
@@ -2775,7 +2785,10 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
             b.setToolTip("Copia los pasos que faltan, para el ticket o para ti")
             b.clicked.connect(self.copiar_checklist)
             cab.addWidget(b)
-            col.addLayout(cab)
+            col.addWidget(caja_c)
+            self.chk_grupo = QButtonGroup(self)
+            caja_p, self.chk_botones = caja_flujo(6, 6)              # v3.12: los países, en su propia fila que baja
+            col.addWidget(caja_p)
             self.chk_panel = QFrame(objectName="panel")
             self.chk_col = QVBoxLayout(self.chk_panel)
             self.chk_col.setContentsMargins(22, 16, 22, 16)
@@ -2783,7 +2796,9 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
             col.addWidget(self.chk_panel)
             self.chk_avance = QLabel("", objectName="suave")
             col.addWidget(self.chk_avance)
-            col.addWidget(QLabel("Edita o agrega países en checklists.json junto al dashboard: {\"País\": [\"paso\", ...]}.", objectName="pista"))
+            nota = QLabel("Edita o agrega países en checklists.json junto al dashboard: {\"País\": [\"paso\", ...]}.", objectName="pista")
+            nota.setWordWrap(True)                                     # v3.12
+            col.addWidget(nota)
             col.addStretch(1)
             self.chk_pais = ""
             self.chk_casillas = []
@@ -2801,14 +2816,13 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
             col = QVBoxLayout(w)
             col.setContentsMargins(0, 14, 0, 14)
             col.setSpacing(12)
-            cab = QHBoxLayout()
+            caja_c, cab = caja_flujo(10, 8)                          # cambio v3.12: en angosto baja de línea
             cab.addWidget(QLabel("Bitácora", objectName="seccion"))
-            cab.addSpacing(10)
             self.bit_sub = QLabel("", objectName="suave")
-            cab.addWidget(self.bit_sub, 1)
+            cab.addWidget(self.bit_sub)
             self.bit_filtro = QLineEdit(placeholderText="Filtrar…")
             self.bit_filtro.setClearButtonEnabled(True)
-            self.bit_filtro.setMaximumWidth(260)
+            self.bit_filtro.setFixedWidth(220)
             self.bit_filtro.textChanged.connect(lambda _: self.refrescar_bitacora())
             cab.addWidget(self.bit_filtro)
             b = QPushButton("Copiar nota de cierre", objectName="primario")      # nuevo: cierre de ticket en 1 clic
@@ -2822,7 +2836,7 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
             b = QPushButton("Abrir archivo", objectName="secundario")
             b.clicked.connect(lambda: os.path.isfile(ruta_bitacora(self.carpeta)) and QDesktopServices.openUrl(QUrl.fromLocalFile(ruta_bitacora(self.carpeta))))
             cab.addWidget(b)
-            col.addLayout(cab)
+            col.addWidget(caja_c)
             self.bit_tabla = tabla_nueva(["Fecha y hora", "Acción", "Detalle"], (150, 110))
             self.bit_tabla.setMinimumHeight(360)
             col.addWidget(self.bit_tabla, 1)
@@ -2840,7 +2854,7 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
             self._texto_anim()
             if SS:
                 self._texto_sesion()
-            self.PISTA = "1–4 abre un sistema · Esc vuelve al inicio · Ctrl+1..5 vistas · Ctrl+K comandos · Ctrl+F buscar · F11 pantalla completa"
+            self.PISTA = "1–4 sistema · Esc inicio · Ctrl+F buscar · Ctrl+K comandos · Ctrl+1..5 vistas · F11"   # v3.12: más corta (cabe a 800 px)
             self._mensaje = self.PISTA
             self.mensaje = QLabel(self.PISTA, objectName="suave")
             self.mensaje.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
@@ -2922,7 +2936,33 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
                 b.setProperty("tono", tono)
                 b.style().unpolish(b)
                 b.style().polish(b)
+            self.b_candado.hide()                                      # v3.12: lo dice la franja de abajo (clic igual)
+            self._pintar_franja_envios(lectura)
             self._pintar_caso()
+
+        def _pintar_franja_envios(self, lectura):                    # nuevo v3.12 (03/12): «Envíos sí» era un chip gris
+            f = getattr(self, "franja_envios", None)
+            if f is None:
+                return
+            import avisos_ui as AV
+            angosto = getattr(self, "_angosto", False)
+            if lectura:
+                nivel, texto = AV.LISTO, ("Solo lectura" if angosto else
+                                          "Solo lectura: candado puesto, nada se envía al API ni cambia secuenciales")
+            else:
+                nivel, texto = AV.BLOQUEA, ("ENVÍOS REALES PERMITIDOS" if angosto else
+                                            "ENVÍOS REALES PERMITIDOS: las herramientas pueden enviar al API y cambiar "
+                                            "secuenciales · clic para poner el candado")
+            final = AV.con_icono(texto, nivel)
+            antes = getattr(f, "_avisos_ui", None)
+            f.setText(final)
+            f.setFont(AV.fuente(f.font()))
+            f.setStyleSheet(AV.estilo(nivel, 13, "QPushButton").replace("padding: 10px 14px", "padding: 6px 12px")
+                            + " QPushButton { text-align: left; }")
+            f._avisos_ui = (nivel, final)
+            f.show()
+            if antes is not None and antes[0] != nivel:              # pulsa al cambiar, no al abrir
+                AV.pulsar(f)
 
         def menu_incidente(self):
             m = QMenu(self)
@@ -3155,6 +3195,8 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
         # ── vistas ───────────────────────────────────────────────────────
         def ver(self, i):
             i = max(0, min(len(self.VISTAS) - 1, i))
+            if i != self.pila.currentIndex():                          # v3.12: el mensaje de otra vista no se queda abajo
+                self.decir("")
             self.pila.setCurrentIndex(i)
             self.b_vista[i].setChecked(True)
             self.cfg.setValue("vista", i)
@@ -3327,6 +3369,8 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
                 bloque(titulo, [m for m in resto if (m.get("grupo") if m.get("grupo") in claves else "otros") == clave])
             self.fila_grupos.hide()
             self.vista_sis.show()
+            self.l_pista.hide()                                        # v3.12: dentro de un sistema el buscador es una
+            self.caja_recientes.hide()                                 # línea y las herramientas quedan a la vista
             if not callado:
                 self.area.verticalScrollBar().setValue(0)
                 self.decir("%s: %d herramientas. Esc vuelve al inicio." % (s["nombre"], len(lista)))
@@ -3342,6 +3386,8 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
             self.sistema_abierto = None
             self.vista_sis.hide()
             self.fila_grupos.show()
+            self.l_pista.show()                                        # v3.12
+            self.caja_recientes.show()
             if self.pila.currentIndex() != 0:
                 self.ver(0)
             t = self.tarjetas.get("sis_" + str(self.cfg.value("sistema_ultimo", "") or ""))
@@ -3406,8 +3452,10 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
                 t = self.tarjetas.get(m["clave"])
                 if t:
                     t.poner_estado("lista", "\n".join(x["nombre"] for x in lista), 0)
-            self.resumen.setText("%d herramientas · %d listas%s" % (
-                len(todas), listos, "" if listos == len(todas) else " · %d sin archivo" % (len(todas) - listos)))
+            faltan = len(todas) - listos                              # cambio v3.12: solo si falta algo
+            self.resumen.setText("" if not faltan else "%d herramienta%s sin su archivo .py (ver Ajustes > Carpeta)" % (
+                faltan, "" if faltan == 1 else "s"))
+            self.resumen.setVisible(bool(faltan))
             self.pintar_hoy(True)                                     # nuevo v3.10
 
         # ── nuevo v3.10: cómo quedó la última revisión de Pendientes (sin abrir nada) ──
@@ -3426,6 +3474,9 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
             if m is not None:
                 m.setdefault("_corta_fabrica", m.get("corta", ""))
                 linea = RH.linea_tarjeta(r)
+                if linea and not (r or {}).get("hoy") and " · " in linea:   # v3.12: que se vea que es de otro día
+                    resto, cuando = linea.rsplit(" · ", 1)
+                    linea = "Revisión de %s: %s · revisar ahora" % (cuando, resto)
                 m["corta"] = linea or m["_corta_fabrica"]
                 u = len((r or {}).get("urgentes") or []) if RH.aviso_urgente(r) else 0
                 m["_alerta"] = ("%d urgente%s" % (u, "" if u == 1 else "s"), "bad") if u else None   # n30: pastilla roja
@@ -3901,16 +3952,19 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
             self.res_estado_tabla.setRowCount(0)
             self.res_estado_tabla.setVisible(bool(lineas))
             if lineas:
-                poner_filas(self.res_estado_tabla, [[l["donde"], l["estado"], l["numero"], l["cuando"], l["detalle"], l["id"]]
-                                                    for l in lineas], col_pastilla=1, mono=(2, 3, 5),
-                            tonos=[l["tono"] for l in lineas])
+                t = self.res_estado_tabla
+                t.horizontalHeader().setSortIndicator(-1, Qt.SortOrder.AscendingOrder)   # v3.12: sin reordenar
+                poner_filas(t, [[l["estado"], l["donde"], l["cuando"], l["numero"], l["detalle"], l["id"]]
+                                for l in lineas], col_pastilla=0, mono=(2, 3, 5), tonos=[l["tono"] for l in lineas])
+                t.setSortingEnabled(False)
             if aviso and r.get("veredicto"):                           # trama pegada: también abajo, que se vea
                 self.aviso.mostrar(r["veredicto"], r.get("tono") or "warn", 12000)
             anotar(self.carpeta, "estado", r.get("veredicto", "")[:200])
 
         def mostrar_busqueda(self, aguja, res, n):
             self.l_busqueda.setText("")
-            self.res_titulo.setText("«%s»: %s en %d archivos" % (aguja, ("%d coincidencia%s" % (len(res), "" if len(res) == 1 else "s")) if res else "sin coincidencias", n))
+            self.res_titulo.setText("En los archivos: «%s» %s (%d revisados)" % (   # cambio v3.12: va bajo el estado
+                aguja, ("en %d coincidencia%s" % (len(res), "" if len(res) == 1 else "s")) if res else "sin coincidencias", n))
             self.res_titulo.setStyleSheet("color: %s" % (T["ok"] if res else T["warn"]))
             poner_filas(self.res_tabla, [[r["archivo"], r["donde"], r["detalle"]] for r in res], col_pastilla=1,
                         mono=(0,), tonos=[r["tono"] for r in res], datos=[r["ruta"] for r in res])
@@ -3922,8 +3976,8 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
                              "corrección. Nada se envía sin tu OK; después mira solo si quedó autorizado." % aguja)
                 b.clicked.connect(lambda _=False, m=m, a=aguja: self.abrir(m, False, [a]))
                 self.res_acciones.addWidget(b)
-            anotar(self.carpeta, "buscar", "%s → %d coincidencias" % (aguja, len(res)))
-            self.aviso.mostrar("Búsqueda de %s: %d coincidencias" % (aguja, len(res)), "ok" if res else "warn", 4000)
+            anotar(self.carpeta, "buscar", "%s → %d coincidencia%s" % (aguja, len(res), "" if len(res) == 1 else "s"))
+            # cambio v3.12: sin aviso flotante (repetía el título y tapaba la tabla)
 
         # ── centro de control ────────────────────────────────────────────
         def logs_radar(self):
