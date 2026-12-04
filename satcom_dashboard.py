@@ -936,15 +936,45 @@ def archivos_simphony(carpetas=CARPETAS_SIMPHONY, limite=600):
     return out
 
 
+def _como_simphony(aguja, texto, ruta):
+    """nuevo (MARINA 04/12): cómo coincide la aguja con un payload/requerimiento de Simphony usando las reglas del
+    Reprocesador Simphony (número con o sin ceros, 001-00002-01-0000005217, clave, cheque, número suelto dentro del XML).
+    Antes «5217» salía en «19.8685217» de una hora. Devuelve el texto de cómo coincidió, "" si no, o None si el módulo
+    no está (se busca como antes)."""
+    try:
+        import reprocesador_simphony as RS
+    except Exception:
+        return None
+    try:
+        t, _ = RS.decodificar(texto)
+        info = RS.analizar(t)
+    except Exception:
+        t, info = texto, None
+    como = RS.como_coincide(aguja, info, ruta) if info else ""
+    if not como and RS.en_el_texto(aguja, t):
+        como = "dentro del XML"
+    return como
+
+
 def _hallado_simphony(ruta, aguja):
     """dict de resultado si el archivo de no autorizados contiene la aguja, o None."""
     with open(ruta, "rb") as f:
         crudo = f.read()
     texto = crudo.decode("utf-16", "replace") if crudo[:2] in (b"\xff\xfe", b"\xfe\xff") else crudo.decode("utf-8", "replace")
-    i = texto.find(aguja)
-    if i < 0:
+    como = _como_simphony(aguja, texto, ruta)            # cambio (MARINA 04/12): mismas reglas que el Reprocesador Simphony
+    if como is None:                                    # sin el módulo: como antes, texto tal cual
+        i = texto.find(aguja)
+        if i < 0:
+            return None
+    elif not como:
         return None
+    else:
+        m = re.search(r"(?<!\d)0*%s(?!\d)" % re.escape(re.sub(r"\D", "", aguja)[-10:].lstrip("0") or aguja), texto) \
+            if re.sub(r"\D", "", aguja) else None
+        i = m.start() if m else max(0, texto.find(aguja))
     que = "Requerimiento SAT" if "requerimiento" in ruta.lower() else "Payload de Oracle"
+    if como:
+        que += " · " + como
     trozo = re.sub(r"\s+", " ", texto[max(0, i - 40):i + len(aguja) + 40]).strip()
     try:
         cuando = datetime.fromtimestamp(os.path.getmtime(ruta)).strftime("%d/%m %H:%M")

@@ -17,7 +17,7 @@ import json
 import re
 from datetime import datetime
 
-VERSION = "1.1"                                          # cambio 1.1 (03/12): id_apiclient se cruza con la fecha (HRSJ); Simphony mira TF_ESTADO_COMPROBANTE (MARINA). 1.0.1: textos de Simphony; 6 = Ingresado
+VERSION = "1.2"                                          # cambio 1.2 (04/12): sin mySatcom.config usa el appsettings del Api Integraciones (CAPS). 1.1 (03/12): id_apiclient se cruza con la fecha (HRSJ); Simphony mira TF_ESTADO_COMPROBANTE (MARINA). 1.0.1: textos de Simphony; 6 = Ingresado
 
 # Catálogo de estados (sat_catalogo.dbo.sc_vista_estados_documentos, lab 6.5.3). Se usa si la vista no se puede leer.
 ESTADOS = {0: "EstadoDocumento", 1: "NoExisteDocumento", 2: "RecibidoAut", 3: "Devuelta", 4: "Autorizado", 5: "RecibidoFTP",
@@ -250,7 +250,42 @@ def en_simphony(consultar, k):
     r = _intentar(consultar, sql % ", TF_ESTADO_COMPROBANTE, TF_CLAVE_ACCESO", (v, _like(v), v))   # nuevo 1.1
     if r is None:                                         # instalaciones sin esas columnas
         r = _intentar(consultar, sql % "", (v, _like(v), v))
-    return [f for f in _filas(r) if mismo_numero(v, f.get("tf_numero_documento")) or str(f.get("tf_check_num")) == v]
+    filas = [f for f in _filas(r) if mismo_numero(v, f.get("tf_numero_documento")) or str(f.get("tf_check_num")) == v]
+    if filas:
+        return filas
+    return _simphony_serie(consultar, v, sql)
+
+
+def _simphony_serie(consultar, v, sql):
+    """nuevo 1.2 (MARINA): 001-00002-01-0000005217, el consecutivo de 20 o la clave de 50. TF_NUMERO_DOCUMENTO no trae
+    el tipo (001-00002-0000005217): se busca por el número y se filtra por serie y tipo; la clave, por TF_CLAVE_ACCESO."""
+    try:
+        import reprocesador_simphony as RS
+        p = RS.partes_numero(v)
+    except Exception:
+        return []
+    if p.get("clave"):
+        r = _intentar(consultar, sql.replace("WHERE TF_NUMERO_DOCUMENTO = ? OR TF_NUMERO_DOCUMENTO LIKE ? OR "
+                                             "CAST(TF_CHECK_NUM AS varchar(30)) = ?", "WHERE TF_CLAVE_ACCESO = ?")
+                      % ", TF_ESTADO_COMPROBANTE, TF_CLAVE_ACCESO", (p["clave"],))
+        return _filas(r)
+    if not p.get("est"):
+        return []
+    r = _intentar(consultar, sql % ", TF_ESTADO_COMPROBANTE, TF_CLAVE_ACCESO, TF_TIPO_DOCUMENTO",
+                  ("", "%" + p["num"], ""))
+    out = []
+    for f in _filas(r):
+        num = str(f.get("tf_numero_documento") or "")
+        partes = num.split("-")
+        if RS._ultimo_numero(num) != p["num"] or len(partes) < 3:
+            continue
+        if partes[0].lstrip("0") != p["est"].lstrip("0") or partes[1].lstrip("0") != p["pto"].lstrip("0"):
+            continue
+        tipo = str(f.get("tf_tipo_documento") or "").strip()
+        if p.get("tipo") and tipo and tipo != p["tipo"]:
+            continue
+        out.append(f)
+    return out
 
 
 # ---------------------------------------------------------------- veredicto
@@ -358,8 +393,39 @@ def consultor_de_config(config=None):
     """consultar(sql, params) con la conexión del mySatcom.config (clave solo en memoria). Lanza ValueError si no hay."""
     import flip_rx as FR
     import reprocesador_tramas as RP
-    c = FR.conexion_bd(config or FR.config_por_defecto())
+    try:
+        c = FR.conexion_bd(config or FR.config_por_defecto())
+    except ValueError:
+        # cambio 1.2 (MARINA 04/12): en el CAPS de Simphony no hay mySatcom.config; la conexión a fiscalDB está en el
+        # appsettings.json del Api Integraciones (clave solo en memoria)
+        c = None if config else conexion_api_integraciones()
+        if not c:
+            raise
     return lambda sql, p=(): RP.consultar(c, "master", sql, p)
+
+
+RUTAS_APPSETTINGS = (r"C:\MySatcom\Satcom.Api.Integracion\appsettings.json",
+                     r"C:\MySatcom\Satcom.Api.Integracion\Api\appsettings.json",
+                     r"C:\MySatcom\Satcom.POS.API\appsettings.json")
+
+
+def conexion_api_integraciones(rutas=RUTAS_APPSETTINGS):
+    """nuevo 1.2: dict de conexión (servidor, base, usuario, clave, win_auth) del primer appsettings.json que traiga
+    CadenaConexionBDD / fiscalDBEntities; None si no hay."""
+    import os
+    try:
+        import reprocesador_simphony as RS
+    except Exception:
+        return None
+    for r in rutas:
+        if os.path.isfile(r):
+            try:
+                conn = RS.leer_appsettings(r).get("conn") or {}
+            except Exception:
+                continue
+            if conn.get("servidor"):
+                return conn
+    return None
 
 
 def main(argv=None):

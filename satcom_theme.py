@@ -25,7 +25,7 @@ Inter, Space Grotesk y JetBrains Mono. Sin ellas se usan Segoe UI, Bahnschrift y
 """
 import os
 
-VERSION = "2.3.1"                                      # cambio: el trazo de las secciones no revienta con los temas del
+VERSION = "2.4"  # cambio v2.4 (04/12): filas de 5+ botones bajan de linea (FilaFlexible, sin textos cortados). Antes 2.3.1: el trazo de las secciones no revienta con los temas del
 # dashboard que no traen line_fuerte (Negro y dorado, Negro y plata, Crema y dorado) (prueba completa 27/11/2026)
 # cambio v2.3: ajustes() para el modo portable (satcom_sesion)
 
@@ -250,6 +250,153 @@ def pulir(ventana, brillo=True, tema=None, mayus=True):
     for et in ventana.findChildren(QLabel, "titulo"):
         halo(et, 55, 28)
     _vivo(ventana, tema, brillo)                         # v2.0: degradado del titular, trazos, foco y brillo del CTA
+    try:
+        envolver_filas(ventana)                          # nuevo v2.4: filas de muchos botones bajan de línea (sin cortes)
+        cabeceras_completas(ventana)                     # nuevo v2.4: títulos de columna sin cortar
+    except Exception:
+        pass
+
+
+def cabeceras_completas(raiz):
+    """nuevo v2.4: cada columna de las tablas al menos tan ancha como su título («estado_comprobante» salía
+    «do_comproba»). Las tablas que se llenan después siguen ajustándose a su contenido."""
+    from PySide6.QtWidgets import QTableWidget
+    tablas = ([raiz] if isinstance(raiz, QTableWidget) else []) + raiz.findChildren(QTableWidget)   # cambio: también la raíz
+    for t in tablas:
+        h = t.horizontalHeader()
+        fm = h.fontMetrics()
+        for c in range(t.columnCount()):
+            it = t.horizontalHeaderItem(c)
+            if it is not None:
+                ancho = fm.horizontalAdvance(it.text()) + 34
+                if h.sectionSize(c) < ancho:
+                    h.resizeSection(c, ancho)
+
+
+# nuevo v2.4 (04/12/2026, CAPS de MARINA): en pantallas de 1366-1440 px las filas de 8-9 botones se cortaban
+# («el camino de lo sele», «opiar requerimient»). Una fila con 5 o más botones pasa a un layout que baja de línea
+# cuando no cabe: cada botón conserva su ancho natural y el texto se ve completo.
+MIN_BOTONES_ENVOLVER = 5
+_CLASE_FLUJO = None
+
+
+def FilaFlexible(parent=None, espacio=8):
+    """QLayout que acomoda los widgets de izquierda a derecha y baja de línea cuando no caben."""
+    global _CLASE_FLUJO
+    if _CLASE_FLUJO is None:
+        from PySide6.QtCore import QPoint, QRect, QSize, Qt
+        from PySide6.QtWidgets import QLayout
+
+        class _Flujo(QLayout):
+            def __init__(self, parent=None, espacio=8):
+                super().__init__(parent)
+                self._items, self._esp = [], espacio
+
+            def addItem(self, item):
+                self._items.append(item)
+
+            def count(self):
+                return len(self._items)
+
+            def itemAt(self, i):
+                return self._items[i] if 0 <= i < len(self._items) else None
+
+            def takeAt(self, i):
+                return self._items.pop(i) if 0 <= i < len(self._items) else None
+
+            def expandingDirections(self):
+                return Qt.Orientation(0)
+
+            def hasHeightForWidth(self):
+                return True
+
+            def heightForWidth(self, ancho):
+                return self._acomodar(QRect(0, 0, ancho, 0), True)
+
+            def setGeometry(self, rect):
+                super().setGeometry(rect)
+                self._acomodar(rect, False)
+
+            def sizeHint(self):
+                return self.minimumSize()
+
+            def minimumSize(self):
+                s = QSize()
+                for it in self._items:
+                    s = s.expandedTo(it.minimumSize())
+                m = self.contentsMargins()
+                return s + QSize(m.left() + m.right(), m.top() + m.bottom())
+
+            def _acomodar(self, rect, solo_medir):
+                m = self.contentsMargins()
+                r = rect.adjusted(m.left(), m.top(), -m.right(), -m.bottom())
+                x, y, alto_fila = r.x(), r.y(), 0
+                for it in self._items:
+                    w = it.widget()
+                    if w is not None and w.isHidden():
+                        continue
+                    hint = it.sizeHint()
+                    if x + hint.width() > r.right() + 1 and alto_fila > 0:
+                        x, y, alto_fila = r.x(), y + alto_fila + self._esp, 0
+                    if not solo_medir:
+                        it.setGeometry(QRect(QPoint(x, y), hint))
+                    x += hint.width() + self._esp
+                    alto_fila = max(alto_fila, hint.height())
+                return y + alto_fila - rect.y() + m.bottom()
+
+        _CLASE_FLUJO = _Flujo
+    return _CLASE_FLUJO(parent, espacio)
+
+
+def _envolvible(lay, minimo):
+    from PySide6.QtWidgets import QAbstractButton
+    botones = 0
+    for i in range(lay.count()):
+        it = lay.itemAt(i)
+        if it.layout() is not None:
+            return False                                  # filas compuestas: se dejan como están
+        w = it.widget()
+        if w is not None and isinstance(w, QAbstractButton):
+            botones += 1
+    return botones >= minimo
+
+
+def envolver_filas(raiz, minimo=MIN_BOTONES_ENVOLVER):
+    """nuevo v2.4: cambia por FilaFlexible las QHBoxLayout de la ventana que tengan 'minimo' botones o más.
+    Devuelve cuántas cambió. Se puede llamar varias veces (las ya cambiadas no se tocan)."""
+    from PySide6.QtWidgets import QBoxLayout, QHBoxLayout, QLineEdit, QWidget
+    hechas = 0
+
+    def revisar(lay):
+        nonlocal hechas
+        if lay is None:
+            return
+        for i in range(lay.count()):
+            sub = lay.itemAt(i).layout()
+            if sub is None:
+                continue
+            if type(sub) is QHBoxLayout and isinstance(lay, QBoxLayout) and _envolvible(sub, minimo):
+                nuevo = FilaFlexible()
+                nuevo.setContentsMargins(sub.contentsMargins())
+                widgets = []
+                while sub.count():
+                    x = sub.takeAt(0)
+                    if x.widget() is not None:
+                        widgets.append(x.widget())
+                for w in widgets:
+                    if isinstance(w, QLineEdit):
+                        w.setMinimumWidth(max(w.minimumWidth(), 260))
+                    nuevo.addWidget(w)
+                lay.takeAt(i)
+                sub.setParent(None)
+                lay.insertLayout(i, nuevo)
+                hechas += 1
+            else:
+                revisar(sub)
+
+    for w in [raiz] + raiz.findChildren(QWidget):
+        revisar(w.layout())
+    return hechas
 
 
 _cache_atmosfera = {}

@@ -42,7 +42,7 @@ from datetime import datetime
 
 import satcom_core as SC                                 # nuevo v1.8.4: núcleo común (config y ofuscación)
 
-VERSION = "1.8.5"                                        # 03/12/2026 1.8.5: firma con fe_fecha_vigencia_firma (vía Pendientes). 1.8.4: config y ofuscación desde satcom_core. 02/12/2026 1.8.3: vencimiento de la firma electrónica (sc_firma_emisor). 1.8.2 cambio: --revisar con ruta mala o XML dañado da un mensaje, no traceback (revisión 27/11/2026)
+VERSION = "1.8.6"  # cambio 1.8.6 (04/12/2026): script de reproceso de fiscalDB con TF_ESTADO_COMPROBANTE y aviso de CR (MARINA). Antes 1.8.5:                                        # 03/12/2026 1.8.5: firma con fe_fecha_vigencia_firma (vía Pendientes). 1.8.4: config y ofuscación desde satcom_core. 02/12/2026 1.8.3: vencimiento de la firma electrónica (sc_firma_emisor). 1.8.2 cambio: --revisar con ruta mala o XML dañado da un mensaje, no traceback (revisión 27/11/2026)
 # cambio v1.8.1: ajustes tras correrlo en el lab (400 = login OK, se_usuario en sat_seguridad, emisor real)
 # cambio v1.8: prueba el login del API, revisa el usuario de Servicios y los bloqueos en SQL
 # cambio v1.7: config clasico (sin Rabbit/Redis/Seq) y FLIP en ApiUrl
@@ -609,8 +609,9 @@ def sql_reproceso_fiscaldb(documentos, solo_error=True):
     filtro = " AND TF_ESTADO=1" if solo_error else ""
     return "\n".join([
         "USE fiscalDB;",
-        "-- 1. Revisar (0 OK, 1 error, -1 pendiente)",
-        "SELECT TF_NUMERO_DOCUMENTO,TF_ESTADO,TF_NUMERO_REPROCESOS,TF_FECHA_ENVIO,TF_FECHA_RESPUESTA",
+        "-- 1. Revisar (0 enviado, 1 error, -1 pendiente). OJO: 0 NO es autorizado: mirar TF_ESTADO_COMPROBANTE.",
+        "--    Rechazado por el ente: corregir primero; en Costa Rica va con consecutivo NUEVO (Reemision CR), no con -1.",
+        "SELECT TF_NUMERO_DOCUMENTO,TF_ESTADO,TF_ESTADO_COMPROBANTE,TF_NUMERO_REPROCESOS,TF_FECHA_ENVIO,TF_FECHA_RESPUESTA",
         f"FROM dbo.TRANSACCION_FE WHERE TF_NUMERO_DOCUMENTO IN ({lit});",
         "-- 2. Poner en cola (revisa el conteo antes del COMMIT)",
         "BEGIN TRAN;",

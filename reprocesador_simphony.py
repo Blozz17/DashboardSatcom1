@@ -43,7 +43,7 @@ from datetime import datetime
 
 import satcom_core as SC                                   # nuevo v1.12.1: núcleo común (ofuscación)
 
-VERSION = "1.13"  # cambio 1.13 (03/12/2026, MARINA): TF_ESTADO 0 no es autorizado, manda TF_ESTADO_COMPROBANTE; numero flexible en la BD (5217, 001-00002-01-..., consecutivo de 20, clave de 50). Antes: cambio 1.12.5 (03/12/2026): búsqueda en carpetas más flexible (prefijo pegado o solo el número, columna «como», dentro del XML). 1.12.4: «PowerShell para el CAPS» busca dentro de los XML de NoAuthorized* la lista del cliente (solo lectura). 1.12.3 (03/12/2026, lab): CodigoEmisor 0 ya no bloquea en falso, aviso de respuesta vacía del Api y de fila en estado 6 tras el envío real. 1.12.2: decide con el mensaje y la regla por pais (brujula: CR consecutivo usado, rechazos de contenido, ya en el ente), estados sin confirmar no se tocan, aviso de reintentos en bucle y de cheque repetido, reserva real con confirmacion, hora del pais. 1.12.1: ofuscación desde satcom_core. 1.12: ClaveTecnica/Pin de Colombia antes de enviar; v1.11: config arriba
+VERSION = "1.14"  # cambio 1.14 (04/12/2026): MARINA: busqueda en carpetas en hilo con Detener y tope, serie 001-00002-01-n y clave en carpetas, Traer problemas de fiscalDB, Salud de fiscalDB (tasa, tendencia, proyeccion), CSV, pais por fiscalDB, Version 404 informativo, botones en dos filas. Antes 1.13:  # cambio 1.13 (03/12/2026, MARINA): TF_ESTADO 0 no es autorizado, manda TF_ESTADO_COMPROBANTE; numero flexible en la BD (5217, 001-00002-01-..., consecutivo de 20, clave de 50). Antes: cambio 1.12.5 (03/12/2026): búsqueda en carpetas más flexible (prefijo pegado o solo el número, columna «como», dentro del XML). 1.12.4: «PowerShell para el CAPS» busca dentro de los XML de NoAuthorized* la lista del cliente (solo lectura). 1.12.3 (03/12/2026, lab): CodigoEmisor 0 ya no bloquea en falso, aviso de respuesta vacía del Api y de fila en estado 6 tras el envío real. 1.12.2: decide con el mensaje y la regla por pais (brujula: CR consecutivo usado, rechazos de contenido, ya en el ente), estados sin confirmar no se tocan, aviso de reintentos en bucle y de cheque repetido, reserva real con confirmacion, hora del pais. 1.12.1: ofuscación desde satcom_core. 1.12: ClaveTecnica/Pin de Colombia antes de enviar; v1.11: config arriba
 
 RUTA_APPSETTINGS = r"C:\MySatcom\Satcom.Api.Integracion\appsettings.json"
 PAISES = ("cr", "col", "ec", "pa", "pe", "hn", "py", "BOV2")
@@ -461,7 +461,11 @@ def http(metodo, url, cuerpo=None, tipo=None, espera=60):
 def probar_api(base):
     s1, t1 = http("GET", _url(base, RUTA_VERSION), espera=15)
     s2, t2 = http("GET", _url(base, RUTA_PROBAR), espera=30)
-    return s1 == 200 and s2 == 200, "Version: HTTP %s %s\nprobarconexion: HTTP %s %s" % (s1, t1[:200], s2, t2[:200])
+    # cambio 1.14 (MARINA 04/12): algunas versiones del Api Integraciones no traen api/Version (404); si probarconexion
+    # responde 200 el Api está bien: el 404 de Version es solo informativo
+    nota = " (esta versión del Api no lo trae: normal)" if s1 == 404 and s2 == 200 else ""
+    return s2 == 200 and s1 in (200, 404), "Version: HTTP %s %s%s\nprobarconexion: HTTP %s %s" % (
+        s1, t1[:200], nota, s2, t2[:200])
 
 
 def _dto(pais, payload, xslt, es_prueba, cfg, xslt_resp=None):
@@ -521,6 +525,173 @@ def probar_bd(cn):
     r = cur.fetchone()
     cn.rollback()
     return "Base %s en %s: %s secuenciales, %s transacciones." % (r[0], r[1], r[2], r[3])
+
+
+def pais_de_bd(cn):
+    """nuevo 1.14 (MARINA 04/12): en el CAPS no está sat_catalogo; el país sale de fiscalDB: los 3 primeros dígitos de
+    una clave de 50 (506 = CR) o el <Pais> del último requerimiento. Devuelve el código (506, 57...) o None."""
+    try:
+        cur = cn.cursor()
+        cur.execute("SELECT TOP (1) TF_CLAVE_ACCESO FROM dbo.TRANSACCION_FE WITH (NOLOCK) "
+                    "WHERE LEN(TF_CLAVE_ACCESO) = 50 ORDER BY TF_NUM DESC")
+        r = cur.fetchone()
+        cn.rollback()
+        if r and str(r[0] or "")[:3] in ("506",):
+            return 506
+        cur = cn.cursor()
+        cur.execute("SELECT TOP (1) CAST(TF_TRAMA_SAT AS nvarchar(max)) FROM dbo.TRANSACCION_FE WITH (NOLOCK) "
+                    "WHERE TF_TRAMA_SAT IS NOT NULL ORDER BY TF_NUM DESC")
+        r = cur.fetchone()
+        cn.rollback()
+        m = re.search(r"<Pais>\s*(\d+)\s*</Pais>", str(r[0] or "")) if r else None
+        return int(m.group(1)) if m else None
+    except Exception:
+        try:
+            cn.rollback()
+        except Exception:
+            pass
+        return None
+
+
+SQL_PROBLEMAS = ("SELECT TOP (%d) TF_NUM, TF_CHECK_NUM, TF_NUMERO_DOCUMENTO, TF_ESTADO, TF_ESTADO_COMPROBANTE "
+                 "FROM dbo.TRANSACCION_FE WITH (NOLOCK) WHERE TF_FECHA_RECEPCION >= DATEADD(DAY, -%d, GETDATE()) AND "
+                 "(TF_ESTADO IN (1, -1, 6) OR TF_ESTADO_COMPROBANTE LIKE '%%rechaz%%' OR TF_ESTADO_COMPROBANTE LIKE 'Error%%' "
+                 "OR (TF_ESTADO_COMPROBANTE LIKE 'En proceso%%' AND TF_FECHA_RECEPCION < DATEADD(HOUR, -6, GETDATE()))) "
+                 "ORDER BY TF_NUM DESC")
+SQL_PROBLEMAS_VIEJO = ("SELECT TOP (%d) TF_NUM, TF_CHECK_NUM, TF_NUMERO_DOCUMENTO, TF_ESTADO, NULL "
+                       "FROM dbo.TRANSACCION_FE WITH (NOLOCK) WHERE TF_ESTADO IN (1, -1, 6) ORDER BY TF_NUM DESC")
+
+
+def problemas_fiscaldb(cn, dias=30, top=200):
+    """nuevo 1.14 (MARINA 04/12): lo que hay que mirar en TRANSACCION_FE sin que el cliente lo reporte: TF_ESTADO 1/-1/6,
+    comprobante Rechazado o Error, o «En proceso» hace más de 6 h (TF_ESTADO 0 NO es autorizado). Solo lectura.
+    Devuelve lista de dict(tf_num, cheque, numero, estado, estado_comprobante), los más nuevos primero."""
+    dias, top = max(1, int(dias)), max(1, min(int(top), 1000))
+    cur = cn.cursor()
+    try:
+        cur.execute(SQL_PROBLEMAS % (top, dias))
+    except Exception:                                    # sin TF_ESTADO_COMPROBANTE / TF_FECHA_RECEPCION
+        cn.rollback()
+        cur = cn.cursor()
+        cur.execute(SQL_PROBLEMAS_VIEJO % top)
+    filas = cur.fetchall()
+    cn.rollback()
+    return [{"tf_num": r[0], "cheque": r[1], "numero": r[2], "estado": r[3], "estado_comprobante": (r[4] or "").strip()}
+            for r in filas]
+
+
+def resumen_problemas(probs):
+    """'Rechazado 20, En proceso del Autorizador 12, TF_ESTADO 1: 3' para el log."""
+    cuenta = {}
+    for p in probs:
+        k = p["estado_comprobante"] if p["estado_comprobante"] and str(p["estado"]) == "0" else "TF_ESTADO %s" % p["estado"]
+        cuenta[k] = cuenta.get(k, 0) + 1
+    return ", ".join("%s %d" % kv for kv in sorted(cuenta.items(), key=lambda kv: -kv[1]))
+
+
+# nuevo 1.14 (04/12/2026): «Salud de fiscalDB». En MARINA el 0 de TF_ESTADO escondía 20 rechazados y 233 «En proceso»
+# que nadie veía hasta que el cliente reclamaba. Un número compuesto y una proyección dicen si hay que actuar hoy.
+SQL_SALUD = ("SELECT ISNULL(NULLIF(LTRIM(RTRIM(TF_ESTADO_COMPROBANTE)), ''), CASE TF_ESTADO WHEN 0 THEN 'Enviado' "
+             "ELSE 'TF_ESTADO ' + CAST(TF_ESTADO AS varchar(5)) END) AS estado, "
+             "SUM(CASE WHEN TF_FECHA_RECEPCION >= DATEADD(DAY, -7, GETDATE()) THEN 1 ELSE 0 END) AS d7, "
+             "SUM(CASE WHEN TF_FECHA_RECEPCION >= DATEADD(DAY, -14, GETDATE()) AND TF_FECHA_RECEPCION < DATEADD(DAY, -7, GETDATE()) "
+             "THEN 1 ELSE 0 END) AS d7_antes, COUNT(*) AS d30 "
+             "FROM dbo.TRANSACCION_FE WITH (NOLOCK) WHERE TF_FECHA_RECEPCION >= DATEADD(DAY, -30, GETDATE()) "
+             "GROUP BY ISNULL(NULLIF(LTRIM(RTRIM(TF_ESTADO_COMPROBANTE)), ''), CASE TF_ESTADO WHEN 0 THEN 'Enviado' "
+             "ELSE 'TF_ESTADO ' + CAST(TF_ESTADO AS varchar(5)) END)")
+
+
+def _clase_estado(estado):
+    e = str(estado or "").lower()
+    if "autoriz" in e and "proceso" not in e and "error" not in e:
+        return "ok"
+    if e == "enviado":
+        return "ok"                                       # sin TF_ESTADO_COMPROBANTE: solo se sabe que salió
+    if "rechaz" in e or e.startswith("error") or e.startswith("tf_estado"):
+        return "malo"
+    return "espera"                                       # en proceso / recibido
+
+
+def evaluar_salud(filas):
+    """filas: (estado, d7, d7_antes, d30). Devuelve dict con tasa de autorización (7 y 30 días), problemas de la semana
+    contra la anterior, proyección a 30 días si sigue el ritmo, semáforo y líneas para mostrar."""
+    tot = {"d7": 0, "d7_antes": 0, "d30": 0}
+    mal = {"d7": 0, "d7_antes": 0, "d30": 0}
+    esp = {"d7": 0, "d30": 0}
+    detalle = []
+    for est, d7, d7a, d30 in filas:
+        d7, d7a, d30 = int(d7 or 0), int(d7a or 0), int(d30 or 0)
+        clase = _clase_estado(est)
+        for k, v in (("d7", d7), ("d7_antes", d7a), ("d30", d30)):
+            tot[k] += v
+            if clase == "malo":
+                mal[k] += v
+        if clase == "espera":
+            esp["d7"] += d7
+            esp["d30"] += d30
+        if clase != "ok" and d30:
+            detalle.append((est, d30, d7))
+    tasa = lambda ok, n: round(100.0 * ok / n, 1) if n else None
+    t7 = tasa(tot["d7"] - mal["d7"] - esp["d7"], tot["d7"])
+    t30 = tasa(tot["d30"] - mal["d30"] - esp["d30"], tot["d30"])
+    proy = int(round((mal["d7"] + esp["d7"]) / 7.0 * 30))
+    sube = mal["d7"] > mal["d7_antes"]
+    if t7 is None:
+        tono = "warn"
+    elif t7 >= 99 and not mal["d7"]:
+        tono = "ok"
+    elif t7 >= 95:
+        tono = "warn"
+    else:
+        tono = "bad"
+    lineas = ["Salud de fiscalDB: %s autorizado en 7 días (%s en 30 días) · %d documentos en 30 días." % (
+        "%s%%" % t7 if t7 is not None else "sin datos", "%s%%" % t30 if t30 is not None else "-", tot["d30"])]
+    if mal["d7"] or mal["d7_antes"]:
+        lineas.append("Rechazos/errores: %d esta semana contra %d la anterior (%s)." % (
+            mal["d7"], mal["d7_antes"], "SUBE" if sube else "baja o igual"))
+    if esp["d30"]:
+        lineas.append("Sin respuesta del ente (En proceso): %d en 30 días, %d esta semana." % (esp["d30"], esp["d7"]))
+    if proy:
+        lineas.append("Si sigue igual: unos %d documentos con problema en los próximos 30 días." % proy)
+    for est, n30, n7 in sorted(detalle, key=lambda x: -x[1])[:5]:
+        lineas.append("  · %s: %d (7 días: %d)" % (est, n30, n7))
+    if tono != "ok":
+        lineas.append("Siguiente paso: «Traer problemas de fiscalDB» y diagnosticar; CR rechazado = Reemisión CR "
+                      "(consecutivo nuevo); En proceso viejo = consultar en el portal.")
+    return {"tasa_7": t7, "tasa_30": t30, "malos_7": mal["d7"], "malos_7_antes": mal["d7_antes"], "en_proceso_30": esp["d30"],
+            "proyeccion_30": proy, "sube": sube, "tono": tono, "total_30": tot["d30"], "lineas": lineas}
+
+
+def salud_fiscaldb(cn):
+    """nuevo 1.14: lee TRANSACCION_FE (30 días, solo lectura) y evalúa. None si la tabla no tiene las columnas."""
+    try:
+        cur = cn.cursor()
+        cur.execute(SQL_SALUD)
+        filas = [tuple(r) for r in cur.fetchall()]
+        cn.rollback()
+    except Exception:
+        try:
+            cn.rollback()
+        except Exception:
+            pass
+        return None
+    return evaluar_salud(filas)
+
+
+COLS_CSV_DIAG = ("entrada", "tf_num", "cheque", "estado", "estado_comprobante", "numero", "num_completo", "id_req", "cufe",
+                 "camino", "motivo")
+
+
+def exportar_diagnostico(diag, ruta):
+    """nuevo 1.14: el diagnóstico a CSV (Excel, ; como separador) para el ticket o el portal. Devuelve la ruta."""
+    import csv
+    os.makedirs(os.path.dirname(os.path.abspath(ruta)), exist_ok=True)
+    with open(ruta, "w", newline="", encoding="utf-8-sig") as f:
+        w = csv.writer(f, delimiter=";")
+        w.writerow(COLS_CSV_DIAG)
+        for d in diag:
+            w.writerow(["" if d.get(c) is None else str(d.get(c)) for c in COLS_CSV_DIAG])
+    return ruta
 
 
 COLS_SEC = ("Id", "Tipo", "RucEmisor", "CodigoTipo", "Establecimiento", "Punto", "Secuencia", "ValidarRangos",
@@ -1008,6 +1179,7 @@ def diagnosticar(cn, entradas, pais="cr", nuevo_numero=False, fecha_hoy=False):
                 " (clave %s)" % fila["clave"] if fila.get("clave") else "")
         res.append({"entrada": e, "fila": fila, "tf_num": fila["tf_num"] if fila else "", "cheque": fila["cheque"] if fila else e,
                     "estado": fila["estado"] if fila else "", "numero": fila["numero"] if fila else "",
+                    "estado_comprobante": (fila.get("estado_comprobante") or "").strip() if fila else "",   # 1.14
                     **identificadores(cn, fila), **d})
     return res
 
@@ -1294,6 +1466,17 @@ def como_coincide(aguja, info, archivo):
     a = str(aguja or "").strip()
     if not a:
         return "todos"
+    serie = partes_numero(a)                            # nuevo 1.14 (MARINA 04/12): 001-00002-01-0000005217 / clave de 50
+    if serie.get("clave"):
+        return "clave" if serie["clave"] in str(info.get("clave") or "") + " " + os.path.basename(archivo or "") else ""
+    if serie.get("est"):
+        if _digitos(info.get("numero")) != serie["num"].lstrip("0"):
+            return ""
+        for k, campo in (("est", "establecimiento"), ("pto", "punto"), ("tipo", "codigo")):
+            v = str(info.get(campo) or "").strip()
+            if serie.get(k) and v and v.lstrip("0") != serie[k].lstrip("0"):
+                return ""
+        return "numero y serie"
     an, ad = re.sub(r"[\W_]", "", a).upper(), _digitos(a)
     ch = str(info.get("cheque") or "").strip()
     if ch and (ch == a or (ad and _digitos(ch) == ad)):
@@ -1327,7 +1510,8 @@ def en_el_texto(aguja, texto):
     a, ad, t = str(aguja or "").strip(), _digitos(aguja), str(texto or "")
     if len(a) >= 4 and re.search(r"[A-Za-z]", a) and a.upper() in t.upper():   # con letras: el texto tal cual
         return True                                                           # (solo dígitos: número suelto, abajo)
-    return len(ad) >= 4 and re.search(r"(?<!\d)0*%s(?!\d)" % ad, t) is not None
+    # cambio 1.14 (MARINA 04/12): no vale dentro de un decimal («19.8685217» de una hora, «5217.50» de un monto)
+    return len(ad) >= 4 and re.search(r"(?<![\d.,])0*%s(?![\d]|[.,]\d)" % ad, t) is not None
 
 
 def coincide(aguja, info, archivo):
@@ -1391,7 +1575,7 @@ $rows = @(foreach ($x in $f) {
     Fecha = $fec; Total = $tot; Archivo = $x.Name; Clave = ($x.BaseName -replace '^[^_]*_', ''); F = $x
     EnTexto = @($Buscar | ? { $b = $_; $bd = ($b -replace '\D', '').TrimStart('0')
       ($b.Length -ge 4 -and $b -match '[A-Za-z]' -and $t.IndexOf($b, [StringComparison]::OrdinalIgnoreCase) -ge 0) -or
-      ($bd.Length -ge 4 -and $t -match "(?<!\d)0*$bd(?!\d)") }) } })
+      ($bd.Length -ge 4 -and $t -match "(?<![\d.,])0*$bd(?![\d]|[.,]\d)") }) } })
 "Archivos leidos: $($rows.Count)"
 $req = @{}; foreach ($r in $rows) { if ($r.Tipo -eq 'Requerimiento' -and $r.Num) { $req[$r.Clave] = $r } }
 foreach ($r in $rows) { if ($r.Tipo -eq 'Payload' -and $req.ContainsKey($r.Clave)) {   # el payload y su requerimiento comparten el nombre
@@ -1462,17 +1646,27 @@ def ps_buscar_no_autorizados(lista="", desde="", hasta="", copiar=False, extra=(
     return texto
 
 
-def escanear(rutas, cheque="", limite=500, max_bytes=5 * 1024 * 1024):
+MAX_ARCHIVOS_ESCANEO = 6000          # nuevo 1.14: en el CAPS (disco lento, C:\MySatcom\FTP enorme) leer todo congelaba
+
+
+def escanear(rutas, cheque="", limite=500, max_bytes=5 * 1024 * 1024, max_archivos=MAX_ARCHIVOS_ESCANEO,
+             avisar=None, parar=None, resumen=None):
     """Lee los archivos de esas carpetas (y subcarpetas), los decodifica y deja solo payloads y requerimientos.
     Devuelve lista de dict(origen, ruta, archivo, tipo, cheque, factura, fecha, codigo, total, pasos, fecha_archivo),
-    mas nuevos primero; 'cheque' filtra por cheque o por factura (n28, ver coincide)."""
+    mas nuevos primero; 'cheque' filtra por cheque o por factura (n28, ver coincide).
+    nuevo 1.14 (MARINA 04/12): lee como mucho 'max_archivos' (los más nuevos); avisar(i, n) da el avance, parar()
+    True corta; 'resumen' (dict) recibe revisados, total y si se cortó."""
     cheque = str(cheque or "").strip()
+    cortado_listado = False
     archivos = []
     vistos = set()                                       # cambio v1.5: una carpeta puede contener a otra (FTP y FTP\Entrada)
     for etq, carpeta in rutas:
         if not os.path.isdir(carpeta):
             continue
         for raiz, _, nombres in os.walk(carpeta):
+            if parar and parar():
+                cortado_listado = True                   # cambio 1.14: detenido mientras listaba
+                break
             for n in nombres:
                 if n.lower().endswith(EXT_DOCS):
                     p = os.path.join(raiz, n)
@@ -1486,13 +1680,29 @@ def escanear(rutas, cheque="", limite=500, max_bytes=5 * 1024 * 1024):
                     if st.st_size <= max_bytes:
                         archivos.append((st.st_mtime, etq, p))
     archivos.sort(reverse=True)
+    total = len(archivos)
+    archivos = archivos[:max_archivos] if max_archivos else archivos
+    _s = partes_numero(cheque) if cheque else {}
+    aguja_digitos = "" if _s.get("clave") else (_s.get("num") or "") if _s.get("est") else _digitos(cheque)
+    aguja_digitos = aguja_digitos if len(aguja_digitos) >= 3 else ""
     res = []
-    for mt, etq, p in archivos:
+    revisados, cortado = 0, cortado_listado
+    for i, (mt, etq, p) in enumerate(archivos):
         if len(res) >= limite:
             break
+        if parar and parar():
+            cortado = True
+            break
+        if avisar and i % 50 == 0:
+            avisar(i, len(archivos))
+        revisados += 1
         try:
             with open(p, encoding="utf-8-sig", errors="replace") as f:
-                t, pasos = decodificar(f.read())
+                crudo = f.read()
+            if aguja_digitos and crudo.lstrip()[:1] == "<" and aguja_digitos not in crudo \
+                    and aguja_digitos not in _digitos(os.path.basename(p)):
+                continue                                 # nuevo 1.14: XML plano sin esos dígitos -> no se analiza
+            t, pasos = decodificar(crudo)
             info = analizar(t)
         except (OSError, ValueError, EOFError, binascii.Error):
             continue
@@ -1507,6 +1717,8 @@ def escanear(rutas, cheque="", limite=500, max_bytes=5 * 1024 * 1024):
                     "fecha": info.get("fecha") or "",
                     "codigo": info.get("codigo") or "", "total": info.get("total") or "", "pasos": pasos,
                     "fecha_archivo": datetime.fromtimestamp(mt).strftime("%Y-%m-%d %H:%M")})
+    if resumen is not None:
+        resumen.update(revisados=revisados, total=total, tope=len(archivos) < total, cortado=cortado)
     return res
 
 
@@ -1690,6 +1902,7 @@ def gui():
         # ---------------------------------------------------------------- 0 diagnostico (nuevo v1.6)
         def _tab_diagnostico(self, QHBoxLayout, QPushButton, QPlainTextEdit, QWidget, QVBoxLayout, QLabel, QCheckBox, QTableWidget):
             p = QWidget(); v = QVBoxLayout(p)
+            self.l_salud = QLabel(""); self.l_salud.setWordWrap(True); self.l_salud.hide(); v.addWidget(self.l_salud)   # 1.14
             v.addWidget(QLabel("Escribe o pega cheques, TF:numero, numeros de documento o GUID (uno por linea o separados por coma). "
                                "Por cada uno mira TRANSACCION_FE (solo lectura) y elige: REENVIAR (estado 1/-1 con requerimiento "
                                "completo: mismo numero y clave), REPROCESAR (sin fila, sin requerimiento o rechazado de CR) o NADA (estado 0).",
@@ -1697,7 +1910,14 @@ def gui():
             self.t_diag = QPlainTextEdit(); self.t_diag.setMaximumHeight(90); v.addWidget(self.t_diag)
             fila = QHBoxLayout()
             b = QPushButton("Diagnosticar", objectName="primario"); b.clicked.connect(lambda: self._seguro(self.diagnosticar)); fila.addWidget(b)
+            b = QPushButton("Traer problemas de fiscalDB", objectName="secundario")   # nuevo 1.14 (MARINA 04/12)
+            b.setToolTip("Solo lectura: trae de TRANSACCION_FE (últimos 30 días) los TF_ESTADO 1/-1/6 y los que en\n"
+                         "TF_ESTADO_COMPROBANTE dicen Rechazado, Error o En proceso hace más de 6 h, y los diagnostica.")
+            b.clicked.connect(lambda: self._seguro(self.traer_problemas)); fila.addWidget(b)
             b = QPushButton("Ejecutar el camino de lo seleccionado", objectName="secundario"); b.clicked.connect(lambda: self._seguro(self.ejecutar_camino)); fila.addWidget(b)
+            self.c_ens_diag = QCheckBox("Ensayo (no envía nada)"); self.c_ens_diag.setChecked(True); fila.addWidget(self.c_ens_diag)
+            fila.addStretch(1); v.addLayout(fila)
+            fila = QHBoxLayout()                                                         # 1.14: segunda fila (en el CAPS se cortaban)
             for txt, que in (("Copiar requerimiento", "requerimiento"), ("Copiar payload", "payload")):   # nuevo v1.8
                 b = QPushButton(txt, objectName="secundario"); b.clicked.connect(lambda _=False, q=que: self._seguro(lambda: self.copiar_xml(q))); fila.addWidget(b)
             b = QPushButton("Guardar como...", objectName="secundario"); b.clicked.connect(lambda: self._seguro(self.guardar_xml)); fila.addWidget(b)
@@ -1707,7 +1927,9 @@ def gui():
             b.setToolTip("Abre «Reenvío Simphony» con estos mismos cheques/números: arma el SQL y el PowerShell para el CAPS "
                          "(sin Python) o manda TF_TRAMA_SAT al ApiClientV5 (9040). No envía nada por sí solo.")
             b.clicked.connect(lambda: self._seguro(self.reenvio_avanzado)); fila.addWidget(b)
-            self.c_ens_diag = QCheckBox("Ensayo (no envia nada)"); self.c_ens_diag.setChecked(True); fila.addWidget(self.c_ens_diag)
+            b = QPushButton("Exportar CSV", objectName="secundario")                     # nuevo 1.14
+            b.setToolTip("Guarda el diagnóstico (con estado del comprobante, clave y motivo) en un CSV para el ticket o el portal.")
+            b.clicked.connect(lambda: self._seguro(self.exportar_csv)); fila.addWidget(b)
             fila.addStretch(1); v.addLayout(fila)
             fila = QHBoxLayout()                                                         # nuevo v1.7: apagadas al abrir
             self.c_nuevo_num = QCheckBox("Cambiar secuencial (numero nuevo)")
@@ -1719,7 +1941,8 @@ def gui():
                 c.toggled.connect(lambda _=False: self.diag and self._seguro(self.diagnosticar))
             fila.addStretch(1); v.addLayout(fila)
             self.cambios = []
-            self.COLS_DIAG = ("entrada", "tf_num", "cheque", "estado", "numero", "id_req", "num_completo", "cufe", "camino", "motivo")   # v1.9
+            self.COLS_DIAG = ("entrada", "tf_num", "cheque", "estado", "estado_comprobante", "numero", "id_req", "num_completo",
+                              "cufe", "camino", "motivo")   # v1.9; 1.14: estado_comprobante (TF_ESTADO 0 no es autorizado)
             self.tb_diag = QTableWidget(0, len(self.COLS_DIAG)); self.tb_diag.setHorizontalHeaderLabels(self.COLS_DIAG)
             self.tb_diag.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
             self.tb_diag.cellDoubleClicked.connect(lambda *_: self._seguro(self.ejecutar_camino))
@@ -1755,6 +1978,26 @@ def gui():
             for d in self.diag:
                 cuenta[d["camino"]] = cuenta.get(d["camino"], 0) + 1
             self.escribir("Diagnostico: " + ", ".join("%s %d" % kv for kv in cuenta.items()) if cuenta else "Diagnostico: nada que revisar.")
+
+        def traer_problemas(self):
+            """nuevo 1.14: lo que está mal en fiscalDB, sin esperar a que el cliente lo reporte (solo lectura)."""
+            probs = problemas_fiscaldb(self._conn())
+            self.mostrar_salud()                                                     # 1.14: el panorama primero
+            if not probs:
+                return self.escribir("fiscalDB: nada pendiente, rechazado ni con error en los últimos 30 días.")
+            self.t_diag.setPlainText("\n".join("TF:%s" % p["tf_num"] for p in probs))
+            self.escribir("fiscalDB: %d para revisar (%s)%s." % (len(probs), resumen_problemas(probs),
+                                                                 " · máximo 200, los más nuevos" if len(probs) >= 200 else ""))
+            self.diagnosticar()
+
+        def exportar_csv(self):
+            if not self.diag:
+                raise ValueError("Primero diagnostica (o usa «Traer problemas de fiscalDB»).")
+            sug = os.path.join(os.path.expanduser("~"), "Downloads",
+                               "diagnostico_simphony_%s.csv" % datetime.now().strftime("%Y%m%d_%H%M"))
+            ruta, _ = self.QFileDialog.getSaveFileName(self, "Guardar diagnóstico", sug, "CSV (*.csv)")
+            if ruta:
+                self.escribir("Diagnóstico guardado: %s" % exportar_diagnostico(self.diag, ruta))
 
         def _fila_diag(self):
             fila = self.tb_diag.currentRow()
@@ -1978,12 +2221,27 @@ def gui():
                         self.c_pais.setCurrentIndex(self.c_pais.findData(RUTA_POR_CODIGO[cod]))
             except Exception:
                 pass
+            if not pais and self.cn is not None:                                         # 1.14: CAPS sin sat_catalogo
+                try:
+                    cod = pais_de_bd(self._conn())
+                except Exception:
+                    cod = None
+                if cod:
+                    self.pais_cfg = cod
+                    pais = "%s (%d, por fiscalDB)" % (PAIS_POR_CODIGO.get(cod, "?"), cod)
+                    if hasattr(self, "c_pais") and RUTA_POR_CODIGO.get(cod):
+                        self.c_pais.setCurrentIndex(self.c_pais.findData(RUTA_POR_CODIGO[cod]))
             if hasattr(self, "e_xslt"):                                                  # v1.11: plantillas del config, salvo que se elijan a mano
                 if not self.xslt_manual:
                     self.e_xslt.setText(self.cfg["plantilla"])
                 if not self.resp_manual and plantilla_info(self.cfg["plantilla_resp"])[0]:
                     self.e_resp.setText(self.cfg["plantilla_resp"])
                 self._origen_plantillas()
+            if self.cn is not None and hasattr(self, "l_salud"):                       # 1.14: salud al abrir
+                try:
+                    self.mostrar_salud()
+                except Exception:
+                    pass
             carpetas = rutas_pendientes(self.cfg)
             texto = resumen_config(self.cfg, pais, self.e_portal.text().strip(), carpetas)
             self.t_cfg.setPlainText(texto)
@@ -2023,6 +2281,23 @@ def gui():
         def probar_bd(self):
             self.cn = None
             self.escribir("BD: " + probar_bd(self._conn()))
+            self.mostrar_salud()
+
+        def mostrar_salud(self):
+            """nuevo 1.14: salud de fiscalDB en el log y en una franja de color arriba del Diagnóstico."""
+            s = salud_fiscaldb(self._conn())
+            if not s:
+                return None
+            for l in s["lineas"]:
+                self.escribir(l)
+            try:
+                import avisos_ui as AV
+                AV.aplicar(self.l_salud, s["lineas"][0] + (("  " + s["lineas"][1]) if len(s["lineas"]) > 1 else ""),
+                           s["tono"])
+                self.l_salud.setVisible(True)
+            except Exception:
+                pass
+            return s
 
         def probar_api(self):
             ok, t = probar_api(self.e_api.text())
@@ -2046,6 +2321,7 @@ def gui():
             self.e_ch_buscar.returnPressed.connect(lambda: self._seguro(self.buscar_carpetas))
             fila.addWidget(self.e_ch_buscar, 2)
             b = QPushButton("Buscar", objectName="primario"); b.clicked.connect(lambda: self._seguro(self.buscar_carpetas)); fila.addWidget(b)
+            self.b_buscar_enc = b                                                   # 1.14: pasa a «Detener» mientras busca
             b = QPushButton("Abrir en Documento", objectName="secundario"); b.clicked.connect(lambda: self._seguro(self.abrir_encontrado)); fila.addWidget(b)
             b = QPushButton("PowerShell para el CAPS", objectName="secundario")   # nuevo 1.12.4 (Julian): sin Python en el CAPS
             b.setToolTip("Copia un PowerShell de solo lectura para pegar en el CAPS: busca DENTRO de los XML de NoAuthorizedPayloads,\n"
@@ -2090,13 +2366,51 @@ def gui():
                           ", ".join(sorted({k.rsplit('.', 1)[-1] for _, k, _ in nuevas})) or "ninguna clave de ruta"))
 
         def buscar_carpetas(self):
+            """cambio 1.14 (MARINA 04/12): la búsqueda va en un hilo aparte (en el CAPS se quedaba «No responde»), con
+            avance y botón Detener; lee como mucho los MAX_ARCHIVOS_ESCANEO más nuevos."""
+            hilo = getattr(self, "_hilo_enc", None)
+            if hilo is not None and hilo.isRunning():
+                self._parar_enc = True
+                return self.escribir("Deteniendo la búsqueda…")
             if not self.t_rutas.toPlainText().strip():
                 self.rutas_defecto()
             rutas = [("Carpeta", l.strip()) for l in self.t_rutas.toPlainText().splitlines() if l.strip()]
             etq = {os.path.normcase(r): e for e, r in rutas_pendientes(self.cfg)}
             rutas = [(etq.get(os.path.normcase(r), "Carpeta"), r) for _, r in rutas]
-            faltan = [r for _, r in rutas if not os.path.isdir(r)]
-            self.encontrados = escanear(rutas, self.e_ch_buscar.text())
+            aguja = self.e_ch_buscar.text()
+            self._parar_enc, self._resumen_enc = False, {}
+            from PySide6.QtCore import QThread, Signal
+
+            class HiloEscaneo(QThread):
+                avance = Signal(int, int)
+                listo = Signal(object)
+
+                def run(h):
+                    try:
+                        r = escanear(rutas, aguja, avisar=lambda i, n: h.avance.emit(i, n),
+                                     parar=lambda: self._parar_enc, resumen=self._resumen_enc)
+                    except Exception as ex:                  # se informa en el log, nunca se cae la ventana
+                        r = ex
+                    h.listo.emit(r)
+
+            self._hilo_enc = HiloEscaneo()
+            self._hilo_enc.avance.connect(lambda i, n: self.b_buscar_enc.setText("Detener (%d/%d)" % (i, n)))
+            self._hilo_enc.listo.connect(lambda r: self._seguro(lambda: self._carpetas_listo(r, rutas)))
+            self.b_buscar_enc.setText("Detener")
+            self.escribir("Buscando «%s» en %d carpeta(s)…" % (aguja or "todo", len(rutas)))
+            self._hilo_enc.start()
+
+        def _carpetas_listo(self, r, rutas):
+            self.b_buscar_enc.setText("Buscar")
+            if isinstance(r, Exception):
+                raise r
+            faltan = [x for _, x in rutas if not os.path.isdir(x)]
+            self.encontrados = r
+            rs = self._resumen_enc or {}
+            if rs.get("tope") or rs.get("cortado"):
+                self.escribir("Revisados %d de %d archivos%s (los más nuevos primero)." % (
+                    rs.get("revisados", 0), rs.get("total", 0), ", detenido" if rs.get("cortado") else
+                    "; para lo más viejo usa «PowerShell para el CAPS» o quita carpetas grandes (FTP)"))
             self.tb_enc.setRowCount(len(self.encontrados))
             for i, d in enumerate(self.encontrados):
                 for j, c in enumerate(self.COLS_ENC):

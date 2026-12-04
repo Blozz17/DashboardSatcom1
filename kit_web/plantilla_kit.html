@@ -626,6 +626,8 @@ function leerDocSimphony(nombre, t) {
     r.tipo = "Requerimiento";
     r.cheque = g(/<Descripcion>\s*CHECK\s*NUM(?:BER)?\s*<\/Descripcion>\s*<Valor>([^<]*)/i);
     r.num = g(/<NumeroDocumento>([^<]*)/);
+    r.est = g(/<Establecimiento>([^<]*)/); r.pto = g(/<Punto>([^<]*)/); r.codigo = g(/<Codigo>([^<]*)/);   // kit 0.5: serie
+    r.claveAcceso = g(/<(?:ClaveAcceso|NumeroAutorizacion)>(\d{50})</);
     r.documento = [g(/<Establecimiento>([^<]*)/), g(/<Punto>([^<]*)/), r.num].filter(x => x).join("-");
     r.fecha = g(/<FechaEmision>([^<]*)/);
     r.total = g(/<TotalComprobante>([^<]*)/) || g(/<ImporteTotal>([^<]*)/) || g(/<TotalConImpuestos>([^<]*)/);
@@ -645,6 +647,16 @@ function comoCoincide(r, b) {                       // mismas reglas que reproce
   // kit 0.4 (03/12, Julian): flexible: el número viene con prefijo pegado (FE100006) o solo (100006, 0000100006)
   const norm = s => String(s || "").replace(/[\W_]/g, "").toUpperCase();
   const bn = norm(b), dn = norm(r.num), bd = digitos(b), dd = digitos(r.num);
+  // kit 0.5 (MARINA 04/12): clave de 50 o serie 001-00002-01-0000005217 / 001-00002-0000005217 (como partes_numero)
+  const sb = String(b).trim();
+  if (/^\d{50}$/.test(sb)) return (String(r.claveAcceso || "") + " " + String(r.archivo || "")).includes(sb) ? "clave" : "";
+  const m = /^(\d{3})-?(\d{5})-?(\d{2})-?(\d{10})$/.exec(sb) || /^(\d{3})-(\d{5})-()(\d+)$/.exec(sb);
+  if (m) {
+    const z = x => String(x || "").replace(/^0+/, "");
+    if (dd !== (z(m[4]) || "0")) return "";
+    for (const [k, v] of [[m[1], r.est], [m[2], r.pto], [m[3], r.codigo]]) if (k && v && z(k) !== z(v)) return "";
+    return "numero y serie";
+  }
   if (r.cheque && (r.cheque === b || (bd && digitos(r.cheque) === bd))) return "cheque";
   if (dn && bn && dn.includes(bn) && (bn.length >= 6 || dn === bn || /\D/.test(bn))) return "factura";
   if (bd && String(b).replace(/\D/g, "").length >= 3 && dd === bd) return "numero";
@@ -657,7 +669,7 @@ function comoCoincide(r, b) {                       // mismas reglas que reproce
 function enElTexto(b, t) {                          // reprocesador_simphony.en_el_texto
   const bd = digitos(b);
   if (b.length >= 4 && /[A-Za-z]/.test(b) && t.toUpperCase().includes(b.toUpperCase())) return true;
-  return bd.length >= 4 && new RegExp("(^|\\D)0*" + bd + "(?!\\d)").test(t);
+  return bd.length >= 4 && new RegExp("(^|[^\\d.,])0*" + bd + "(?!\\d|[.,]\\d)").test(t);   // kit 0.5: no dentro de un decimal
 }
 function cruzarLista(filas, lista) {
   const orden = { "cheque": 1, "factura": 2, "numero": 3, "ultimos digitos": 4, "nombre del archivo": 5, "dentro del XML": 6 };
