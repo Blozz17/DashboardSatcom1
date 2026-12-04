@@ -640,19 +640,27 @@ function unirPares(filas) {                         // el payload y su requerimi
 function listaCliente(texto) {
   return [...new Set(String(texto || "").split(/[\s,;|]+/).map(x => x.replace(/[^\w\-.]/g, "")).filter(x => x))];
 }
-function comoCoincide(r, b) {                       // mismas reglas que reprocesador_simphony.coincide y el PowerShell
+const digitos = s => String(s || "").replace(/\D/g, "").replace(/^0+/, "");
+function comoCoincide(r, b) {                       // mismas reglas que reprocesador_simphony.como_coincide y el PowerShell
+  // kit 0.4 (03/12, Julian): flexible: el número viene con prefijo pegado (FE100006) o solo (100006, 0000100006)
   const norm = s => String(s || "").replace(/[\W_]/g, "").toUpperCase();
-  const bn = norm(b), dn = norm(r.num);
-  const bd = String(b).replace(/\D/g, "").replace(/^0+/, ""), dd = String(r.num || "").replace(/\D/g, "").replace(/^0+/, "");
-  if (r.cheque && r.cheque === b) return "cheque";
+  const bn = norm(b), dn = norm(r.num), bd = digitos(b), dd = digitos(r.num);
+  if (r.cheque && (r.cheque === b || (bd && digitos(r.cheque) === bd))) return "cheque";
   if (dn && bn && dn.includes(bn) && (bn.length >= 6 || dn === bn || /\D/.test(bn))) return "factura";
-  if (/^\d{3,}$/.test(bn) && dd && bd && dd.endsWith(bd)) return "ultimos digitos";
-  if (bn.length >= 4 && norm(r.archivo).includes(bn)) return "nombre del archivo";
+  if (bd && String(b).replace(/\D/g, "").length >= 3 && dd === bd) return "numero";
+  if (bd.length >= 3 && dd && dd.endsWith(bd)) return "ultimos digitos";
+  for (const p of String(r.archivo || "").replace(/\.[^.]*$/, "").split(/[^A-Za-z0-9]+/))
+    if (p && (p.toUpperCase() === bn || (bd.length >= 3 && digitos(p) === bd))) return "nombre del archivo";
   if ((r.enTexto || []).includes(b)) return "dentro del XML";
   return "";
 }
+function enElTexto(b, t) {                          // reprocesador_simphony.en_el_texto
+  const bd = digitos(b);
+  if (b.length >= 4 && /[A-Za-z]/.test(b) && t.toUpperCase().includes(b.toUpperCase())) return true;
+  return bd.length >= 4 && new RegExp("(^|\\D)0*" + bd + "(?!\\d)").test(t);
+}
 function cruzarLista(filas, lista) {
-  const orden = { "cheque": 1, "factura": 2, "ultimos digitos": 3, "nombre del archivo": 4, "dentro del XML": 5 };
+  const orden = { "cheque": 1, "factura": 2, "numero": 3, "ultimos digitos": 4, "nombre del archivo": 5, "dentro del XML": 6 };
   const hall = [];
   for (const b of lista) for (const r of filas) { const c = comoCoincide(r, b); if (c) hall.push(Object.assign({ buscado: b, como: c }, r)); }
   hall.sort((x, y) => lista.indexOf(x.buscado) - lista.indexOf(y.buscado) || orden[x.como] - orden[y.como] || x.tipo.localeCompare(y.tipo));
@@ -702,7 +710,7 @@ async function correrCarpetas() {
     let t = "";
     try { t = await f.text(); } catch (e) { saltados.push(f.name); continue; }
     const r = leerDocSimphony(f.name, t);
-    r.enTexto = lista.filter(b => b.length >= 4 && t.includes(b));
+    r.enTexto = lista.filter(b => enElTexto(b, t));
     r.carpeta = carpetaDe(f); r.modificado = f.lastModified; r.f = f;
     filas.push(r);
   }
@@ -724,7 +732,7 @@ async function correrCarpetas() {
   nUltimo = mostrar;
   const cols = lista.length ? ["buscado", "como", "tipo", "cheque", "documento", "fecha", "total", "archivo", "carpeta"]
                             : ["tipo", "cheque", "documento", "fecha", "total", "archivo", "carpeta"];
-  const color = { "cheque": "verde", "factura": "verde", "ultimos digitos": "amarillo", "nombre del archivo": "amarillo", "dentro del XML": "rojo" };
+  const color = { "cheque": "verde", "factura": "verde", "numero": "verde", "ultimos digitos": "amarillo", "nombre del archivo": "amarillo", "dentro del XML": "rojo" };
   out.push(`<div class="fila"><button class="b" id="n_copiar">Copiar tabla</button><button class="b" id="n_csv">Bajar CSV</button>
     <span class="ayuda">Clic en una fila: ver el XML en la pestaña Trama.</span></div>`);
   out.push(`<div class="card"><div class="tabla"><table><thead><tr>${cols.map(c => `<th>${esc(c)}</th>`).join("")}</tr></thead><tbody>${

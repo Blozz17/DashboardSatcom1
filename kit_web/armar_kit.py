@@ -24,7 +24,7 @@ import re
 import sys
 from datetime import datetime
 
-VERSION_KIT = "0.3"                                      # cambio 0.3: ya se puede escribir la clave (el onkeydown cancelaba las teclas). 0.2 (03/12/2026): pestaña «Carpetas (Simphony)»: busca dentro
+VERSION_KIT = "0.4"                                      # cambio 0.4: búsqueda en carpetas flexible (prefijo pegado o solo el número). 0.3: ya se puede escribir la clave (el onkeydown cancelaba las teclas). 0.2 (03/12/2026): pestaña «Carpetas (Simphony)»: busca dentro
                                                          # de los XML de NoAuthorized* la lista del cliente (Marriott, sin PowerShell). 0.1: prototipo
 
 AQUI = os.path.dirname(os.path.abspath(__file__))

@@ -43,7 +43,7 @@ from datetime import datetime
 
 import satcom_core as SC                                   # nuevo v1.12.1: núcleo común (ofuscación)
 
-VERSION = "1.12.4"                                         # cambio 1.12.4 (03/12/2026): «PowerShell para el CAPS» busca dentro de los XML de NoAuthorized* la lista del cliente (solo lectura). 1.12.3 (03/12/2026, lab): CodigoEmisor 0 ya no bloquea en falso, aviso de respuesta vacía del Api y de fila en estado 6 tras el envío real. 1.12.2: decide con el mensaje y la regla por pais (brujula: CR consecutivo usado, rechazos de contenido, ya en el ente), estados sin confirmar no se tocan, aviso de reintentos en bucle y de cheque repetido, reserva real con confirmacion, hora del pais. 1.12.1: ofuscación desde satcom_core. 1.12: ClaveTecnica/Pin de Colombia antes de enviar; v1.11: config arriba
+VERSION = "1.12.5"                                         # cambio 1.12.5 (03/12/2026): búsqueda en carpetas más flexible (prefijo pegado o solo el número, columna «como», dentro del XML). 1.12.4: «PowerShell para el CAPS» busca dentro de los XML de NoAuthorized* la lista del cliente (solo lectura). 1.12.3 (03/12/2026, lab): CodigoEmisor 0 ya no bloquea en falso, aviso de respuesta vacía del Api y de fila en estado 6 tras el envío real. 1.12.2: decide con el mensaje y la regla por pais (brujula: CR consecutivo usado, rechazos de contenido, ya en el ente), estados sin confirmar no se tocan, aviso de reintentos en bucle y de cheque repetido, reserva real con confirmacion, hora del pais. 1.12.1: ofuscación desde satcom_core. 1.12: ClaveTecnica/Pin de Colombia antes de enviar; v1.11: config arriba
 
 RUTA_APPSETTINGS = r"C:\MySatcom\Satcom.Api.Integracion\appsettings.json"
 PAISES = ("cr", "col", "ec", "pa", "pe", "hn", "py", "BOV2")
@@ -1211,30 +1211,60 @@ def factura_de(info, archivo):
     return m.group(1) if m else ""
 
 
-def coincide(aguja, info, archivo):
-    """n28: el campo de búsqueda acepta cheque O factura. Cheque: igual. Factura: completa («SETT1234», «FE-…»,
-    «00100001010000012345») contra NumeroDocumento, SecuenciaDocumento, ClaveAcceso o el nombre del archivo; o solo
-    los dígitos finales (3 o más). Vacío = todos."""
+def _digitos(s):
+    """Solo los dígitos, sin ceros a la izquierda: «FE-0100006» -> «100006»."""
+    return re.sub(r"\D", "", str(s or "")).lstrip("0")
+
+
+def como_coincide(aguja, info, archivo):
+    """cambio 1.12.5 (03/12/2026, Julian: «que no sea tan riguroso»): el número a veces viene con prefijo pegado
+    (FE100006, SETT-1234) y a veces solo el número (100006, 0000100006). Devuelve CÓMO coincidió, o "":
+    cheque (igual, o los mismos dígitos) · factura (el texto completo dentro del número) · numero (mismos dígitos,
+    con o sin prefijo en cualquiera de los dos lados) · ultimos digitos (3 o más) · nombre del archivo (una parte igual).
+    Las mismas reglas usan el PowerShell para el CAPS y el Kit web."""
     a = str(aguja or "").strip()
     if not a:
-        return True
-    if str(info.get("cheque") or "").strip() == a:
-        return True
-    an = re.sub(r"[\W_]", "", a).upper()
+        return "todos"
+    an, ad = re.sub(r"[\W_]", "", a).upper(), _digitos(a)
+    ch = str(info.get("cheque") or "").strip()
+    if ch and (ch == a or (ad and _digitos(ch) == ad)):
+        return "cheque"
     if not an:
-        return False
+        return ""
     nombre = os.path.basename(archivo or "")
-    cands = [str(info.get(k) or "") for k in ("numero", "secuencia", "clave")] + [factura_de(info, archivo), nombre]
-    for c in cands:
+    cands = [str(info.get(k) or "") for k in ("numero", "secuencia", "clave")] + [factura_de(info, archivo)]
+    for c in cands + [nombre]:
         cn = re.sub(r"[\W_]", "", c).upper()
         if cn and an in cn and (len(an) >= 6 or cn == an or not an.isdigit()):
-            return True
-    if an.isdigit() and len(an) >= 3:                   # dígitos finales: «183188» encuentra 001-001-000183188
-        for c in cands[:4]:
-            dig = re.sub(r"\D", "", c)
-            if dig and dig.endswith(an) and dig.lstrip("0").endswith(an.lstrip("0") or "0"):
-                return True
-    return False
+            return "factura"
+    if ad and len(re.sub(r"\D", "", a)) >= 3:          # «FE0000000007»: 10 dígitos aunque sin ceros quede «7»
+        for c in cands:
+            cd = _digitos(c)
+            if cd and cd == ad:
+                return "numero"                         # «FE100006» encuentra 100006 y «100006» encuentra FE-0100006
+    if len(ad) >= 3:
+        for c in cands:
+            cd = _digitos(c)
+            if cd and cd.endswith(ad):
+                return "ultimos digitos"                # «183188» encuentra 001-001-000183188
+    for parte in re.split(r"[^A-Za-z0-9]+", os.path.splitext(nombre)[0]):
+        if parte and (parte.upper() == an or (len(ad) >= 3 and _digitos(parte) == ad)):
+            return "nombre del archivo"
+    return ""
+
+
+def en_el_texto(aguja, texto):
+    """1.12.5: la aguja tal cual (sin mayúsculas, 4+ caracteres) o sus dígitos como número suelto (4+) dentro del XML."""
+    a, ad, t = str(aguja or "").strip(), _digitos(aguja), str(texto or "")
+    if len(a) >= 4 and re.search(r"[A-Za-z]", a) and a.upper() in t.upper():   # con letras: el texto tal cual
+        return True                                                           # (solo dígitos: número suelto, abajo)
+    return len(ad) >= 4 and re.search(r"(?<!\d)0*%s(?!\d)" % ad, t) is not None
+
+
+def coincide(aguja, info, archivo):
+    """n28: el campo de búsqueda acepta cheque O factura. Vacío = todos. Desde 1.12.5 las reglas viven en
+    como_coincide (más flexibles con el prefijo pegado o sin él)."""
+    return bool(como_coincide(aguja, info, archivo))
 
 
 # nuevo 1.12.4 (03/12/2026, pedido de Julian): en producción los cheques que no llegaron (p. ej. TF_ESTADO 6) se
@@ -1290,7 +1320,9 @@ $rows = @(foreach ($x in $f) {
   }
   [pscustomobject]@{ Tipo = $tipo; Cheque = $chk; Num = $doc; Documento = (@($est, $pto, $doc) | ? { $_ }) -join '-'
     Fecha = $fec; Total = $tot; Archivo = $x.Name; Clave = ($x.BaseName -replace '^[^_]*_', ''); F = $x
-    EnTexto = @($Buscar | ? { $_.Length -ge 4 -and $t.Contains($_) }) } })
+    EnTexto = @($Buscar | ? { $b = $_; $bd = ($b -replace '\D', '').TrimStart('0')
+      ($b.Length -ge 4 -and $b -match '[A-Za-z]' -and $t.IndexOf($b, [StringComparison]::OrdinalIgnoreCase) -ge 0) -or
+      ($bd.Length -ge 4 -and $t -match "(?<!\d)0*$bd(?!\d)") }) } })
 "Archivos leidos: $($rows.Count)"
 $req = @{}; foreach ($r in $rows) { if ($r.Tipo -eq 'Requerimiento' -and $r.Num) { $req[$r.Clave] = $r } }
 foreach ($r in $rows) { if ($r.Tipo -eq 'Payload' -and $req.ContainsKey($r.Clave)) {   # el payload y su requerimiento comparten el nombre
@@ -1298,12 +1330,16 @@ foreach ($r in $rows) { if ($r.Tipo -eq 'Payload' -and $req.ContainsKey($r.Clave
 
 # 4. Cruce con la lista del cliente
 $norm = { param($s) ("$s" -replace '[\W_]', '').ToUpper() }
+$dig = { param($s) ("$s" -replace '\D', '').TrimStart('0') }
+# Flexible (03/12): el numero puede venir con prefijo pegado (FE100006) o solo (100006, 0000100006), de los dos lados
 $como = { param($r, $b)
-  $bn = & $norm $b; $dn = & $norm $r.Num; $bd = ("$b" -replace '\D', '').TrimStart('0'); $dd = ("$($r.Num)" -replace '\D', '').TrimStart('0')
-  if ($r.Cheque -and $r.Cheque -eq $b) { return 'cheque' }
+  $bn = & $norm $b; $dn = & $norm $r.Num; $bd = & $dig $b; $dd = & $dig $r.Num
+  if ($r.Cheque -and ($r.Cheque -eq $b -or ($bd -and (& $dig $r.Cheque) -eq $bd))) { return 'cheque' }
   if ($dn -and $bn -and $dn.Contains($bn) -and ($bn.Length -ge 6 -or $dn -eq $bn -or $bn -match '\D')) { return 'factura' }
-  if ($bn -match '^\d{3,}$' -and $dd -and $bd -and $dd.EndsWith($bd)) { return 'ultimos digitos' }
-  if ($bn.Length -ge 4 -and (& $norm $r.Archivo).Contains($bn)) { return 'nombre del archivo' }
+  if ($bd -and ("$b" -replace '\D', '').Length -ge 3 -and $dd -eq $bd) { return 'numero' }
+  if ($bd.Length -ge 3 -and $dd -and $dd.EndsWith($bd)) { return 'ultimos digitos' }
+  foreach ($p in ([IO.Path]::GetFileNameWithoutExtension($r.Archivo) -split '[^A-Za-z0-9]+')) {
+    if ($p -and ($p.ToUpper() -eq $bn -or ($bd.Length -ge 3 -and (& $dig $p) -eq $bd))) { return 'nombre del archivo' } }
   if ($r.EnTexto -contains $b) { return 'dentro del XML' }
   return '' }
 if (!$Buscar.Count) {
@@ -1313,7 +1349,7 @@ if (!$Buscar.Count) {
 $hall = @(foreach ($b in $Buscar) { foreach ($r in $rows) { $c = & $como $r $b
   if ($c) { [pscustomobject]@{ Buscado = $b; Como = $c; Tipo = $r.Tipo; Cheque = $r.Cheque; Documento = $r.Documento
     Fecha = $r.Fecha; Total = $r.Total; Archivo = $r.Archivo; Carpeta = $r.F.Directory.Name; F = $r.F } } } })
-$orden = @{ 'cheque' = 1; 'factura' = 2; 'ultimos digitos' = 3; 'nombre del archivo' = 4; 'dentro del XML' = 5 }
+$orden = @{ 'cheque' = 1; 'factura' = 2; 'numero' = 3; 'ultimos digitos' = 4; 'nombre del archivo' = 5; 'dentro del XML' = 6 }
 $hall | sort Buscado, { $orden[$_.Como] }, Tipo | ft Buscado, Como, Tipo, Cheque, Documento, Fecha, Total, Archivo -Auto | Out-String -Width 250
 if (@($Buscar | ? { $_.Length -lt 3 }).Count) { Write-Warning 'Con menos de 3 caracteres solo se busca como cheque exacto.' }
 $ok = @($hall | % { $_.Buscado } | sort -Unique)
@@ -1391,9 +1427,13 @@ def escanear(rutas, cheque="", limite=500, max_bytes=5 * 1024 * 1024):
             info = analizar(t)
         except (OSError, ValueError, EOFError, binascii.Error):
             continue
-        if cheque and not coincide(cheque, info, p):         # n28: cheque o factura
+        como = como_coincide(cheque, info, p) if cheque else ""   # n28: cheque o factura
+        if cheque and not como and en_el_texto(cheque, t):   # 1.12.5: como la vista previa, dentro del XML
+            como = "dentro del XML"
+        if cheque and not como:
             continue
         res.append({"origen": etq, "ruta": p, "archivo": os.path.basename(p), "carpeta": os.path.dirname(p),
+                    "como": como,
                     "tipo": info["tipo"], "cheque": info.get("cheque") or "", "factura": factura_de(info, p),
                     "fecha": info.get("fecha") or "",
                     "codigo": info.get("codigo") or "", "total": info.get("total") or "", "pasos": pasos,
@@ -1945,7 +1985,7 @@ def gui():
                          "Arriba del script: $Desde/$Hasta (fechas) y $Copiar = $true para llevarlos a Descargas.")
             b.clicked.connect(lambda: self._seguro(self.copiar_ps_caps)); fila.addWidget(b)
             fila.addStretch(1); v.addLayout(fila)
-            self.COLS_ENC = ("origen", "tipo", "cheque", "factura", "fecha", "codigo", "total", "fecha_archivo", "archivo", "carpeta")   # n28: factura
+            self.COLS_ENC = ("origen", "como", "tipo", "cheque", "factura", "fecha", "codigo", "total", "fecha_archivo", "archivo", "carpeta")   # n28: factura
             self.tb_enc = QTableWidget(0, len(self.COLS_ENC)); self.tb_enc.setHorizontalHeaderLabels(self.COLS_ENC)
             self.tb_enc.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
             self.tb_enc.cellDoubleClicked.connect(lambda *_: self._seguro(self.abrir_encontrado))
