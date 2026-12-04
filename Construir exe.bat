@@ -1,6 +1,8 @@
 @echo off
 rem ==========================================================================
-rem  Construir exe.bat  v3.4 - Arma la carpeta SatcomHerramientas (el .exe + sus librerias)
+rem  Construir exe.bat  v3.5 - Arma la carpeta SatcomHerramientas (el .exe + sus librerias)
+rem  cambio v3.5 (03/12/2026): PySide6 fijo en 6.6.3.1. Qt 6.12 no abre en Windows 10 LTSB 2016 (build 14393),
+rem  que es lo que traen los CAPS de Simphony (probado en MARINA). No subirlo sin probar en un CAPS.
 rem  Correlo en un equipo CON Python (el de la casa), dentro de esta carpeta.
 rem
 rem  Que hace distinto a la v1 (para que el antivirus y Windows no desconfien):
@@ -51,7 +53,7 @@ if not exist ".venv_exe\Scripts\python.exe" %PY% -m venv .venv_exe || ( echo No 
 set VPY=.venv_exe\Scripts\python.exe
 
 echo [2/5] Instalando PyInstaller, PySide6 y pyodbc (solo la primera vez tarda)...
-%VPY% -m pip install --disable-pip-version-check -q --upgrade pip pyinstaller PySide6-Essentials pyodbc || ( echo Fallo la instalacion. Revisa internet. & pause & exit /b 1 )
+%VPY% -m pip install --disable-pip-version-check -q --upgrade pip pyinstaller PySide6-Essentials==6.6.3.1 pyodbc || ( echo Fallo la instalacion. Revisa internet. & pause & exit /b 1 )
 if defined BOOT call :bootloader || ( pause & exit /b 1 )
 %VPY% -m pip freeze > versiones_build.txt
 
