@@ -373,7 +373,7 @@ Después del arreglo del SP devolvió el cliente completo. Julian también revis
 5. Diagnóstico de SP: **probado en producción HRSJ (03/12)** con 00100001040000084652: cliente OK tras el arreglo; `spflip_cr_imp_globales_recalculado_wa` vacío porque el IVA va por línea en `spflip_cr_detalles_recalculado_wa` (normal). Ojo: IVA por línea 19973.18 vs TotalImpuesto 19973.17. Falta confirmar en el portal que quedó autorizado. 1.1 sin compilar.
 6. Pendientes todavía no lista lo de `NoAuthorizedRequerimientosSAT` (solo el buscador).
 7. Origen de las reglas `bo_sello_3min` y `ec_ruc_pruebas` (no están en fuentes oficiales).
-8. `log_tramas_flip.estado`: en producción HRSJ (03/12) solo hay **NULL** (38.073, hasta hoy) y **3** (777, último 27/11); nada de -1/0/1. El conciliador trata 3 como error (`ESTADOS_NUM`): falta ver `detalle_proceso` de los 3 para confirmarlo.
+8. `log_tramas_flip.estado`: en producción HRSJ (03/12) solo hay **NULL** (38.073, hasta hoy) y **3** (777, último 27/11); nada de -1/0/1. **3 = error al armar el comprobante: confirmado** con `detalle_proceso` (VAL_ERROR de identificación «00»/«000», «Sin datos de resumen… no retorna información», «La subconsulta ha devuelto más de un valor»); el conciliador ya lo trata así (`ESTADOS_NUM`). NULL = sin error (inferido: es la gran mayoría y sigue hasta hoy).
    Mismo día: `sc_emision_documento` en HRSJ tiene `ed_num_siguiente` (decimal) e `ed_info_adicional` (xml), no `ed_secuencial_actual` (SARA se equivocó).
 9. Generador de trama de CR y EC en flip_rx (esperaba logs del OFIS); fiscalDB en MySQL necesitaría otro conector.
 10. (Resuelto 03/12: el `LEEME.txt` viejo se quitó.)
