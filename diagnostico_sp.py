@@ -29,7 +29,7 @@ from collections import OrderedDict
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-VERSION = "1.1"                         # cambio 03/12/2026: búsqueda flexible, IVA por línea, conteo de líneas (HRSJ)
+VERSION = "1.2"  # cambio 1.2 (03/12/2026): busca por folio/BillNo, folio en cero e id_apiclient repetido (HRSJ). Antes 1.1: búsqueda flexible, IVA por línea, conteo de líneas (HRSJ)
 
 BASE_SP = "sat_logging"
 BASE_CATALOGO = "sat_catalogo"
@@ -343,7 +343,67 @@ def buscar_caso(c, valor, consultar=None):
                      if coincide_flexible(v, c2.get("numero_comprobante"))]
             for c2 in casos:
                 c2["_como"] = "flexible"
+    if not casos and re.fullmatch(r"\d{1,12}", v):                 # nuevo 1.2: folio o BillNo de Opera (flip_folioheaderinfo)
+        casos = buscar_por_folio(v, consultar, cols, nombres)
     return casos
+
+
+def buscar_por_folio(v, consultar, cols, nombres):
+    """nuevo 1.2 (HRSJ 03/12): FolioNo/BillNo -> flip_folioheaderinfo (id_sat, fecha_sat) -> el intento de log_tramas_flip
+    con ese id_apiclient y la fecha más cercana. El id_apiclient se repite entre fechas: nunca cruzar sin la fecha."""
+    try:
+        _, cab = consultar("SELECT TOP (10) id_sat, fecha_sat FROM [dbo].[flip_folioheaderinfo] WITH (NOLOCK) "
+                           "WHERE CAST(foliono AS varchar(50)) = ? OR CAST(billno AS varchar(50)) = ? "
+                           "ORDER BY fecha_sat DESC", (v, v))
+    except Exception:
+        return []
+    casos = []
+    for id_sat, fecha in cab:
+        try:
+            _, filas = consultar("SELECT TOP (1) %s FROM [dbo].[log_tramas_flip] WITH (NOLOCK) WHERE id_apiclient = ? "
+                                 "AND ABS(DATEDIFF(second, fecha_in, ?)) <= 120 "
+                                 "ORDER BY ABS(DATEDIFF(second, fecha_in, ?))" % cols, (id_sat, fecha, fecha))
+        except Exception:
+            continue
+        for f in filas:
+            c2 = dict(zip(nombres, f))
+            c2["_como"], c2["_folio"] = "folio", v
+            casos.append(c2)
+    return casos
+
+
+def revisar_folio(c, caso, consultar=None):
+    """nuevo 1.2 (HRSJ 03/12): dos causas que ningún SP arregla. Devuelve {'cero': bool, 'repetido': n, 'avisos': [...]}.
+    - Folio en cero: flip_totalinfo.grossamount = 0 -> «Sin datos de resumen» es normal: nada que facturar.
+    - id_apiclient repetido: más de un folio en flip_folioheaderinfo con ese id_sat (fechas distintas) -> los SP leen solo
+      por id_sat, traen 2 filas y fallan con «La subconsulta ha devuelto más de un valor»."""
+    consultar = consultar or (lambda sql, p=(): _consultar(c, BASE_SP, sql, p))
+    r = {"cero": False, "repetido": 0, "avisos": []}
+    ida, fecha = caso.get("id_apiclient"), caso.get("fecha_in")
+    try:
+        _, filas = consultar("SELECT fecha_sat, foliono FROM [dbo].[flip_folioheaderinfo] WITH (NOLOCK) WHERE id_sat = ? "
+                             "ORDER BY fecha_sat", (ida,))
+        if len(filas) > 1:
+            r["repetido"] = len(filas)
+            r["avisos"].append("id_apiclient %s repetido: %d folios lo usan (%s). Los SP leen flip_* solo por ese id y "
+                               "fallan con «La subconsulta ha devuelto más de un valor». No es del SP: reenviar el folio "
+                               "desde Opera (genera otro id) y escalar a Satcom (API.OFIS.FLIP)." % (
+                                   ida, len(filas), ", ".join("%s %s" % (str(x[1] or "?"), str(x[0])[:19]) for x in filas)))
+    except Exception:
+        pass
+    try:
+        if fecha is not None:
+            _, tot = consultar("SELECT TOP (1) grossamount FROM [dbo].[flip_totalinfo] WITH (NOLOCK) WHERE id_sat = ? "
+                               "ORDER BY ABS(DATEDIFF(second, fecha_sat, ?))", (ida, fecha))
+        else:
+            _, tot = consultar("SELECT TOP (1) grossamount FROM [dbo].[flip_totalinfo] WITH (NOLOCK) WHERE id_sat = ?", (ida,))
+        if tot and tot[0][0] is not None and float(tot[0][0]) == 0:
+            r["cero"] = True
+            r["avisos"].append("Folio en cero (flip_totalinfo.grossamount = 0): no hay nada que facturar. «Sin datos de "
+                               "resumen» es lo esperado: no reprocesar.")
+    except Exception:
+        pass
+    return r
 
 
 def coincide_flexible(buscado, numero):
@@ -418,6 +478,14 @@ def diagnosticar(c, valor, pais=None, ejecutar=True, id_apiclient=None, api=None
     if id_apiclient:
         caso = next((x for x in rep["casos"] if str(x.get("id_apiclient")) == str(id_apiclient)), caso)
     rep["caso"] = caso
+    if caso.get("_como") == "folio":                                # nuevo 1.2
+        rep["avisos"].append("Encontrado por el folio %s (flip_folioheaderinfo + fecha)." % caso.get("_folio"))
+    try:                                                            # nuevo 1.2: folio en cero / id_apiclient repetido
+        rv = f("revisar_folio", caso) if (c is not None or "revisar_folio" in api) else {}
+    except Exception:
+        rv = {}
+    rep["folio_cero"], rep["id_repetido"] = bool(rv.get("cero")), int(rv.get("repetido") or 0)
+    rep["avisos"] += rv.get("avisos") or []
     if len({str(x.get("id_apiclient")) for x in rep["casos"]}) > 1:
         rep["avisos"].append("Hay %d intentos para «%s»: uso el más reciente (id_apiclient %s)."
                              % (len(rep["casos"]), valor, caso.get("id_apiclient")))
