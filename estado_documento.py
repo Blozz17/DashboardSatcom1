@@ -15,8 +15,9 @@ sale del mySatcom.config y vive en memoria.
 """
 import json
 import re
+from datetime import datetime
 
-VERSION = "1.0.1"                                        # 1.0.1 (03/12): textos de Simphony más claros; 6 = Ingresado
+VERSION = "1.1"                                          # cambio 1.1 (03/12): id_apiclient se cruza con la fecha (HRSJ); Simphony mira TF_ESTADO_COMPROBANTE (MARINA). 1.0.1: textos de Simphony; 6 = Ingresado
 
 # Catálogo de estados (sat_catalogo.dbo.sc_vista_estados_documentos, lab 6.5.3). Se usa si la vista no se puede leer.
 ESTADOS = {0: "EstadoDocumento", 1: "NoExisteDocumento", 2: "RecibidoAut", 3: "Devuelta", 4: "Autorizado", 5: "RecibidoFTP",
@@ -154,6 +155,27 @@ def _filas(r):
     return [dict(zip(cols, f)) for f in r[1]]
 
 
+def cerca(fecha_flip, fecha_plat):
+    """nuevo 1.1: True si el intento de la plataforma puede ser de ese envío de FLIP (de 10 min antes a 2 días después).
+    Si alguna fecha no se entiende, no descarta."""
+    a, b = _dt(fecha_flip), _dt(fecha_plat)
+    if a is None or b is None:
+        return True
+    return -600 <= (b - a).total_seconds() <= 2 * 86400
+
+
+def _dt(x):
+    if isinstance(x, datetime):
+        return x
+    t = str(x or "").strip()[:19].replace("T", " ")
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(t[:len(datetime(2000, 1, 1).strftime(fmt))], fmt)
+        except ValueError:
+            continue
+    return None
+
+
 def en_plataforma(consultar, k, ids_externos=()):
     """Filas de la plataforma para las claves (las más nuevas primero)."""
     filas, vistos = [], set()
@@ -171,7 +193,14 @@ def en_plataforma(consultar, k, ids_externos=()):
         sumar(_intentar(consultar, "SELECT TOP (10) %s %s WHERE co_id_comprobante = ?" % (COLS_PLAT, BASE_PLAT),
                         (k["id_req"],)))
     for ext in [x for x in [k.get("id_ext")] + list(ids_externos) if x]:
-        sumar(_intentar(consultar, "SELECT TOP (10) %s %s WHERE co_id_externo = ?" % (COLS_PLAT, BASE_PLAT), (str(ext),)))
+        # cambio 1.1 (HRSJ 03/12): el id_apiclient se repite entre fechas; con (id, fecha_in) de FLIP solo valen los
+        # intentos de la plataforma de esa fecha (desde 10 min antes hasta 2 días después)
+        ext, cuando = ext if isinstance(ext, tuple) else (ext, None)
+        r = _intentar(consultar, "SELECT TOP (10) %s %s WHERE co_id_externo = ?" % (COLS_PLAT, BASE_PLAT), (str(ext),))
+        if r is not None and cuando is not None:
+            cols = [str(c).lower() for c in r[0]]
+            r = (r[0], [f for f in r[1] if cerca(cuando, dict(zip(cols, f)).get("co_fecha_in"))])
+        sumar(r)
     n = (k.get("numero") or "").strip()
     if len(n) >= 3:
         r = _intentar(consultar, "SELECT TOP (60) %s %s WHERE co_num_comprobante = ? OR co_num_comprobante LIKE ? "
@@ -214,10 +243,13 @@ def en_simphony(consultar, k):
     v = (k.get("numero") or "").strip()
     if not v:
         return []
-    r = _intentar(consultar, "SELECT TOP (10) TF_NUM, TF_CHECK_NUM, TF_NUMERO_DOCUMENTO, TF_ESTADO, TF_NUMERO_REPROCESOS, "
-                             "LEFT(TF_MENSAJE, 300) AS TF_MENSAJE FROM fiscalDB.dbo.TRANSACCION_FE WITH (NOLOCK) "
-                             "WHERE TF_NUMERO_DOCUMENTO = ? OR TF_NUMERO_DOCUMENTO LIKE ? OR CAST(TF_CHECK_NUM AS varchar(30)) = ? "
-                             "ORDER BY TF_NUM DESC", (v, _like(v), v))
+    sql = ("SELECT TOP (10) TF_NUM, TF_CHECK_NUM, TF_NUMERO_DOCUMENTO, TF_ESTADO, TF_NUMERO_REPROCESOS, "
+           "LEFT(TF_MENSAJE, 300) AS TF_MENSAJE%s FROM fiscalDB.dbo.TRANSACCION_FE WITH (NOLOCK) "
+           "WHERE TF_NUMERO_DOCUMENTO = ? OR TF_NUMERO_DOCUMENTO LIKE ? OR CAST(TF_CHECK_NUM AS varchar(30)) = ? "
+           "ORDER BY TF_NUM DESC")
+    r = _intentar(consultar, sql % ", TF_ESTADO_COMPROBANTE, TF_CLAVE_ACCESO", (v, _like(v), v))   # nuevo 1.1
+    if r is None:                                         # instalaciones sin esas columnas
+        r = _intentar(consultar, sql % "", (v, _like(v), v))
     return [f for f in _filas(r) if mismo_numero(v, f.get("tf_numero_documento")) or str(f.get("tf_check_num")) == v]
 
 
@@ -236,7 +268,8 @@ def consultar_estado(consultar, texto):
                     veredicto="Este servidor no tiene las bases de mySatcom (sat_comprobante, sat_logging ni fiscalDB): "
                               "no puedo ver el estado aquí")
     flip = en_flip(consultar, k)
-    plat = en_plataforma(consultar, k, [f.get("id_apiclient") for f in flip if f.get("id_apiclient")])
+    plat = en_plataforma(consultar, k, [(f.get("id_apiclient"), f.get("fecha_in")) for f in flip   # cambio 1.1: con fecha
+                                        if f.get("id_apiclient")])
     if not k.get("numero") and flip:                      # del RX: el número que FLIP le dio
         k["numero"] = next((str(f.get("numero_comprobante")) for f in flip
                             if str(f.get("numero_comprobante") or "").strip("- ")), "")
@@ -268,9 +301,15 @@ def consultar_estado(consultar, texto):
     elif simp:
         f = simp[0]
         e = _int(f.get("tf_estado"))
-        tono = "ok" if e == 0 else "bad" if e == 1 else "warn"
+        tono = tono_simphony(f)
         veredicto = "No está en esta plataforma: está en Simphony (TRANSACCION_FE) %s · %s" % (
             f.get("tf_numero_documento"), TF.get(e, e))
+        ec = str(f.get("tf_estado_comprobante") or "").strip()
+        if ec:                                            # nuevo 1.1: TF_ESTADO 0 no es autorizado
+            veredicto += " · comprobante: %s" % ec
+            if tono == "bad" and not str(f.get("tf_mensaje") or "").strip():
+                veredicto += " (el motivo está en el portal mySatcom%s)" % (
+                    ", clave " + str(f.get("tf_clave_acceso")) if f.get("tf_clave_acceso") else "")
     else:
         tono = "warn"
         donde = [n for n, h in zip(("la plataforma", "FLIP", "Simphony"), hay) if h]
@@ -286,10 +325,22 @@ def consultar_estado(consultar, texto):
     for f in simp:
         e = _int(f.get("tf_estado"))
         lineas.append(dict(donde="Simphony", numero=str(f.get("tf_numero_documento") or ""),
-                           estado="%s (TF_ESTADO %s)" % (TF.get(e, "estado desconocido"), e), cuando="",
-                           detalle=_corto(f.get("tf_mensaje")), tono="ok" if e == 0 else "bad" if e == 1 else "warn",
+                           estado="%s (TF_ESTADO %s)%s" % (TF.get(e, "estado desconocido"), e,
+                                                           " · " + str(f["tf_estado_comprobante"]).strip()
+                                                           if f.get("tf_estado_comprobante") else ""), cuando="",
+                           detalle=_corto(f.get("tf_mensaje")), tono=tono_simphony(f),
                            id="TF_NUM %s · cheque %s" % (f.get("tf_num"), f.get("tf_check_num"))))
     return dict(claves=k, plataforma=plat, flip=flip, simphony=simp, veredicto=veredicto, tono=tono, lineas=lineas)
+
+
+def tono_simphony(f):
+    """nuevo 1.1 (MARINA 03/12): TF_ESTADO 0 solo dice que el Api lo envió; manda TF_ESTADO_COMPROBANTE si viene."""
+    e, ec = _int(f.get("tf_estado")), str(f.get("tf_estado_comprobante") or "").strip().lower()
+    if re.search(r"rechaz|^error", ec):
+        return "bad"
+    if "en proceso" in ec:
+        return "warn"
+    return "ok" if e == 0 else "bad" if e == 1 else "warn"
 
 
 def _int(x):
