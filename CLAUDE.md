@@ -244,6 +244,10 @@ Las versiones reales salen de la línea `VERSION = …` de cada script.
 - Secuencial: en el Api Integraciones/SQL Server `fiscalDB.dbo.SECUENCIALES` (Secuencia = últimos 10 dígitos; filtrar por RucEmisor, Establecimiento, Punto, CodigoTipo).
   En el cliente MARINA (Ecodesarrollo Papagayo, CR) el sender usa el DSN `FiscalDB` con `generar_secuencial=1` y `schema_secuencial=FiscalDB.`: la tabla real **sigue sin confirmar** (se pidió `SELECT * FROM FiscalDB.SECUENCIALES;`).
   **Julian (03/12): Sybase es solo de Micros.** Simphony (y su fiscalDB) va en SQL Server → consultas de SSMS.
+  **MARINA en producción (03/12, CAPS `POS-MARCAPS01WS\SQLEXPRESS`, solo lectura):** `SECUENCIALES` tiene **RucEmisor NULL en todas las filas**
+  (Reemisión CR 1.4 exige RucEmisor = cédula → se detendría: corregir para aceptar la única fila vacía); `Secuencia` = **último usado** (confirmado contra TRANSACCION_FE);
+  tipos 98 «Nota de Consumo» y 97 «Anulación Nota Consumo» además de 01/03/04; `TF_NUMERO_DOCUMENTO` = `001-00002-0000005217` (sin el tipo: buscar también por tipo).
+  El Reprocesador Simphony busca el número en la BD solo exacto → hacerlo flexible. Purga a 90 días (`PurgarDatosBDD`): lo viejo solo está en carpetas. En 90 días todo estaba en estado 0.
 - **Pendiente de confirmar:** código de referencia **16** «sustituye comprobante rechazado» (vigente desde 01/11/2026); Reemisión CR no agrega `InformacionReferencia`.
   También cédula jurídica alfanumérica en sociedades nuevas (Reemisión CR la marcaría como clave inválida, sin tocarla).
 
