@@ -198,12 +198,18 @@ En el proyecto de Claude además: `RESUMEN_DETALLADO.md` (26/11), `docs_satcom\`
 ## 5. Pruebas y compilación
 
 ### Pruebas
-- `Correr pruebas.bat` o `python pruebas\correr_todas.py` (unittest, solo Python). **Último resultado: 473 de 473 (03/12, dashboard v3.13 bloque 2 de diseño).**
+- `Correr pruebas.bat` o `python pruebas\correr_todas.py` (unittest, solo Python). **Último resultado: 477 de 477 (03/12, Reprocesador Simphony 1.12.4: PowerShell para el CAPS).**
 - **Escenarios en el lab (03/12, Julian autorizó gastar secuenciales solo en su lab; el portal localhost:9020 no apunta al ente, basta con que llegue):**
   Opera número nuevo (FE100004) y mismo número llegan al portal ✔; blindaje «intento más nuevo del folio» ✔.
   Simphony: el POS entra por `POST /api/Harmony/col` (multipart `payloadSatcom`); sin ClaveTecnica responde código 3, **gasta el secuencial** y deja la fila en **TF_ESTADO 6 (Ingresado)**, que el servicio no toma ni `ProcesarComprobantesPendientes` mueve.
   `PruebaV2` con `esPrueba=false` y cheque nuevo también deja la fila en 6 con `<Requerimiento/>` y sin número (no llega al portal); con un cheque ya procesado devuelve la respuesta guardada o vacía (no duplica).
-  **Por confirmar con Julian:** cómo se rescata en producción un cheque en estado 6.
+  **Rescate en producción (Julian, 03/12):** hoy es **manual**. Lo atienden el servicio Pendientes y, sobre todo, el **Api Integraciones en el CAPS**.
+  Casi siempre el documento queda en una carpeta de originales; en Simphony, **NoAuthorizedPayloads**. Los archivos suelen ir por fecha,
+  pero el nombre muchas veces no trae el número de comprobante, sino el cheque o números raros. Por eso se activa la **vista previa**
+  del Explorador y se busca a mano dentro de cada XML el número de documento o de cheque que reporta el cliente como faltante.
+  **Desde 1.12.4** el Reprocesador Simphony (pestaña «2 · Buscar en carpetas», botón **«PowerShell para el CAPS»**) arma un PowerShell 5.1 ASCII de solo lectura:
+  lee dentro de los XML de NoAuthorizedPayloads/NoAuthorizedRequerimientosSAT/Error* (rutas también del appsettings), cruza la lista del cliente
+  (cheque, factura, últimos dígitos, nombre o texto), une payload y requerimiento por el nombre, dice cuáles faltan y con `$Copiar = $true` los lleva a Descargas con `_indice.csv`. Probado en el lab.
 - `python test_flip_rx.py` en la raíz: 48 de 48.
 - Smoke de interfaz en offscreen (`QT_QPA_PLATFORM=offscreen`). En la nube no hay libEGL: la GUI no se ve, por eso las pruebas reales van en la PC.
 - Si falla algo: re-correr solo lo que falló. Nuevas pruebas en archivos nuevos; no tocar las existentes (dos fijan `VERSION` de dashboard "3.10" y pendientes "1.2").

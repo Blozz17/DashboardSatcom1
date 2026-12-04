@@ -43,7 +43,7 @@ from datetime import datetime
 
 import satcom_core as SC                                   # nuevo v1.12.1: núcleo común (ofuscación)
 
-VERSION = "1.12.3"                                         # cambio 1.12.3 (03/12/2026, lab): CodigoEmisor 0 ya no bloquea en falso, aviso de respuesta vacía del Api y de fila en estado 6 tras el envío real. 1.12.2: decide con el mensaje y la regla por pais (brujula: CR consecutivo usado, rechazos de contenido, ya en el ente), estados sin confirmar no se tocan, aviso de reintentos en bucle y de cheque repetido, reserva real con confirmacion, hora del pais. 1.12.1: ofuscación desde satcom_core. 1.12: ClaveTecnica/Pin de Colombia antes de enviar; v1.11: config arriba
+VERSION = "1.12.4"                                         # cambio 1.12.4 (03/12/2026): «PowerShell para el CAPS» busca dentro de los XML de NoAuthorized* la lista del cliente (solo lectura). 1.12.3 (03/12/2026, lab): CodigoEmisor 0 ya no bloquea en falso, aviso de respuesta vacía del Api y de fila en estado 6 tras el envío real. 1.12.2: decide con el mensaje y la regla por pais (brujula: CR consecutivo usado, rechazos de contenido, ya en el ente), estados sin confirmar no se tocan, aviso de reintentos en bucle y de cheque repetido, reserva real con confirmacion, hora del pais. 1.12.1: ofuscación desde satcom_core. 1.12: ClaveTecnica/Pin de Colombia antes de enviar; v1.11: config arriba
 
 RUTA_APPSETTINGS = r"C:\MySatcom\Satcom.Api.Integracion\appsettings.json"
 PAISES = ("cr", "col", "ec", "pa", "pe", "hn", "py", "BOV2")
@@ -1237,6 +1237,126 @@ def coincide(aguja, info, archivo):
     return False
 
 
+# nuevo 1.12.4 (03/12/2026, pedido de Julian): en producción los cheques que no llegaron (p. ej. TF_ESTADO 6) se
+# rescatan a mano en el CAPS: vista previa del Explorador en NoAuthorizedPayloads y buscar dentro de cada XML el
+# cheque o la factura que reporta el cliente (el nombre del archivo casi nunca lo trae). En el CAPS no hay Python:
+# esto arma un PowerShell 5.1 en ASCII, de solo lectura, que hace esa búsqueda y dice qué apareció y qué no.
+PS_NO_AUTORIZADOS = r"""# Satcom - Buscar en las carpetas NoAuthorized* de Simphony (SOLO LECTURA: no envia ni cambia nada)
+# Generado __FECHA__ por Reprocesador Simphony __VERSION__. Pegalo completo en PowerShell del CAPS.
+$Buscar = @(__BUSCAR__)   # lo que reporta el cliente: cheque o factura (completa o ultimos digitos)
+$Desde  = '__DESDE__'     # opcional, dd/MM/yyyy (fecha del archivo)
+$Hasta  = '__HASTA__'     # opcional, dd/MM/yyyy
+$Copiar = __COPIAR__      # $true = copia lo encontrado a Descargas con un indice CSV
+$Extra  = @(__EXTRA__)    # carpetas extra (una por elemento)
+$base = 'C:\MySatcom\Satcom.Api.Integracion'
+
+# 1. Carpetas: las de siempre (con y sin \Api) + las que declare el appsettings.json del Api Integraciones
+$dirs = New-Object System.Collections.ArrayList
+foreach ($n in 'NoAuthorizedPayloads', 'NoAuthorizedRequerimientosSAT', 'ErrorRequerimientosSAT', 'ErrorPayloads', 'NoProcessRequerimientosSAT') {
+  [void]$dirs.Add((Join-Path $base $n)); [void]$dirs.Add((Join-Path $base "Api\$n")) }
+foreach ($c in @(Get-ChildItem -LiteralPath $base -Recurse -Depth 1 -Filter appsettings.json -ErrorAction SilentlyContinue)) {
+  $t = [IO.File]::ReadAllText($c.FullName)
+  foreach ($m in [regex]::Matches($t, '"(\w*(?:NoAuthorized|NoProcess|Error)\w*)"\s*:\s*"([^"]+)"')) {
+    $v = $m.Groups[2].Value -replace '\\\\', '\'
+    if ($v -match '^\w+://|[;=]') { continue }
+    if (![IO.Path]::IsPathRooted($v)) { $v = Join-Path $c.DirectoryName $v }
+    [void]$dirs.Add($v) } }
+$dirs = @(@($dirs) + $Extra | ? { $_ -and (Test-Path -LiteralPath $_ -PathType Container) } | sort -Unique)
+if (!$dirs.Count) { Write-Warning "No encontre carpetas NoAuthorized*: agrega la ruta en `$Extra."; return }
+'Carpetas revisadas:'; $dirs | % { "  $_" }
+
+# 2. Archivos (por fecha del archivo si se pidio)
+$f = @(foreach ($d in $dirs) { Get-ChildItem -LiteralPath $d -File -Recurse -ErrorAction SilentlyContinue | ? { $_.Extension -match '^\.(xml|txt)$' } })
+$ci = [Globalization.CultureInfo]::InvariantCulture
+if ($Desde) { $ini = [datetime]::ParseExact($Desde, 'dd/MM/yyyy', $ci); $f = @($f | ? { $_.LastWriteTime -ge $ini }) }
+if ($Hasta) { $fin = [datetime]::ParseExact($Hasta, 'dd/MM/yyyy', $ci).AddDays(1); $f = @($f | ? { $_.LastWriteTime -lt $fin }) }
+
+# 3. Lee cada XML (lo que hoy se mira con la vista previa): cheque, documento, fecha, total
+$g = { param($t, $p) if ($t -match $p) { $Matches[1].Trim() } else { '' } }
+$rows = @(foreach ($x in $f) {
+  try { $t = [IO.File]::ReadAllText($x.FullName) } catch { continue }
+  $tipo = 'Otro'; $chk = ''; $doc = ''; $est = ''; $pto = ''; $fec = ''; $tot = ''
+  if ($t -match '<OraPayloadEntity') {
+    $tipo = 'Payload'; $chk = & $g $t 'CheckNum="(\d+)"'
+    if (!$chk) { $chk = & $g $t 'field="CheckNumber" type="Value" value="([^"]*)"' }
+    $fec = & $g $t 'field="CurrentDateTime" type="Value" value="([^"]*)"'
+    $tot = & $g $t 'field="CheckTotalDue" type="Value" value="([^"]*)"'
+  } elseif ($t -match '<Requerimiento') {
+    $tipo = 'Requerimiento'
+    $chk = & $g $t '(?is)<Descripcion>\s*CHECK\s*NUM(?:BER)?\s*</Descripcion>\s*<Valor>([^<]*)'
+    $doc = & $g $t '<NumeroDocumento>([^<]*)'; $est = & $g $t '<Establecimiento>([^<]*)'; $pto = & $g $t '<Punto>([^<]*)'
+    $fec = & $g $t '<FechaEmision>([^<]*)'
+    foreach ($n in 'TotalComprobante', 'ImporteTotal', 'TotalConImpuestos') { if (!$tot) { $tot = & $g $t "<$n>([^<]*)" } }
+  }
+  [pscustomobject]@{ Tipo = $tipo; Cheque = $chk; Num = $doc; Documento = (@($est, $pto, $doc) | ? { $_ }) -join '-'
+    Fecha = $fec; Total = $tot; Archivo = $x.Name; Clave = ($x.BaseName -replace '^[^_]*_', ''); F = $x
+    EnTexto = @($Buscar | ? { $_.Length -ge 4 -and $t.Contains($_) }) } })
+"Archivos leidos: $($rows.Count)"
+$req = @{}; foreach ($r in $rows) { if ($r.Tipo -eq 'Requerimiento' -and $r.Num) { $req[$r.Clave] = $r } }
+foreach ($r in $rows) { if ($r.Tipo -eq 'Payload' -and $req.ContainsKey($r.Clave)) {   # el payload y su requerimiento comparten el nombre
+  $r.Num = $req[$r.Clave].Num; $r.Documento = $req[$r.Clave].Documento } }
+
+# 4. Cruce con la lista del cliente
+$norm = { param($s) ("$s" -replace '[\W_]', '').ToUpper() }
+$como = { param($r, $b)
+  $bn = & $norm $b; $dn = & $norm $r.Num; $bd = ("$b" -replace '\D', '').TrimStart('0'); $dd = ("$($r.Num)" -replace '\D', '').TrimStart('0')
+  if ($r.Cheque -and $r.Cheque -eq $b) { return 'cheque' }
+  if ($dn -and $bn -and $dn.Contains($bn) -and ($bn.Length -ge 6 -or $dn -eq $bn -or $bn -match '\D')) { return 'factura' }
+  if ($bn -match '^\d{3,}$' -and $dd -and $bd -and $dd.EndsWith($bd)) { return 'ultimos digitos' }
+  if ($bn.Length -ge 4 -and (& $norm $r.Archivo).Contains($bn)) { return 'nombre del archivo' }
+  if ($r.EnTexto -contains $b) { return 'dentro del XML' }
+  return '' }
+if (!$Buscar.Count) {
+  'Sin lista: los 60 mas nuevos'
+  $rows | sort { $_.F.LastWriteTime } -Descending | select -First 60 Tipo, Cheque, Documento, Fecha, Total, Archivo | ft -Auto | Out-String -Width 250
+  return }
+$hall = @(foreach ($b in $Buscar) { foreach ($r in $rows) { $c = & $como $r $b
+  if ($c) { [pscustomobject]@{ Buscado = $b; Como = $c; Tipo = $r.Tipo; Cheque = $r.Cheque; Documento = $r.Documento
+    Fecha = $r.Fecha; Total = $r.Total; Archivo = $r.Archivo; Carpeta = $r.F.Directory.Name; F = $r.F } } } })
+$orden = @{ 'cheque' = 1; 'factura' = 2; 'ultimos digitos' = 3; 'nombre del archivo' = 4; 'dentro del XML' = 5 }
+$hall | sort Buscado, { $orden[$_.Como] }, Tipo | ft Buscado, Como, Tipo, Cheque, Documento, Fecha, Total, Archivo -Auto | Out-String -Width 250
+if (@($Buscar | ? { $_.Length -lt 3 }).Count) { Write-Warning 'Con menos de 3 caracteres solo se busca como cheque exacto.' }
+$ok = @($hall | % { $_.Buscado } | sort -Unique)
+$falta = @($Buscar | ? { $ok -notcontains $_ })
+"Aparecieron $($ok.Count) de $($Buscar.Count)."
+if ($falta.Count) { Write-Warning "No aparecieron ($($falta.Count)): $($falta -join ', ')" }
+if (!$Copiar -or !$hall.Count) { 'Para copiar lo encontrado a Descargas: pon $Copiar = $true y vuelve a pegarlo.'; return }
+
+# 5. Copia a Descargas (los originales no se tocan)
+$dst = Join-Path $env:USERPROFILE ('Downloads\Simphony_NoAutorizados_' + (Get-Date -f yyyyMMdd_HHmm))
+New-Item -ItemType Directory -Force $dst | Out-Null
+foreach ($x in @($hall | % { $_.F } | sort FullName -Unique)) { Copy-Item -LiteralPath $x.FullName -Destination (Join-Path $dst ($x.Directory.Name + '__' + $x.Name)) }
+$hall | select Buscado, Como, Tipo, Cheque, Documento, Fecha, Total, Archivo, Carpeta | Export-Csv (Join-Path $dst '_indice.csv') -NoTypeInformation -Encoding UTF8
+"Copiado a $dst"
+"""
+
+
+def _ps_literal(s):
+    """Texto en comillas simples de PowerShell, solo ASCII imprimible (los acentos no viajan bien por el portapapeles)."""
+    s = "".join(ch for ch in str(s) if 32 <= ord(ch) < 127)
+    return "'" + s.replace("'", "''") + "'"
+
+
+def ps_buscar_no_autorizados(lista="", desde="", hasta="", copiar=False, extra=()):
+    """nuevo 1.12.4: PowerShell (5.1, ASCII, solo lectura) para pegar en el CAPS: busca dentro de los XML de
+    NoAuthorizedPayloads / NoAuthorizedRequerimientosSAT / Error* los cheques o facturas de la lista del cliente
+    y dice cómo apareció cada uno (cheque, factura, últimos dígitos, nombre, dentro del XML) y cuáles faltan."""
+    items = [x for x in re.split(r"[\s,;|]+", str(lista or "")) if x.strip()]
+    items = list(dict.fromkeys(re.sub(r"[^\w\-.]", "", x) for x in items))
+    items = [x for x in items if x]
+    for etq, f in (("Desde", desde), ("Hasta", hasta)):
+        if f and not re.fullmatch(r"\d{2}/\d{2}/\d{4}", str(f).strip()):
+            raise ValueError("%s debe ser dd/MM/aaaa: %r" % (etq, f))
+    texto = (PS_NO_AUTORIZADOS.replace("__FECHA__", datetime.now().strftime("%d/%m/%Y %H:%M"))
+             .replace("__VERSION__", VERSION)
+             .replace("__BUSCAR__", ", ".join(_ps_literal(x) for x in items))
+             .replace("__DESDE__", str(desde or "").strip()).replace("__HASTA__", str(hasta or "").strip())
+             .replace("__COPIAR__", "$true" if copiar else "$false")
+             .replace("__EXTRA__", ", ".join(_ps_literal(x) for x in extra if str(x).strip())))
+    texto.encode("ascii")                                # que nunca salga algo que no sea ASCII
+    return texto
+
+
 def escanear(rutas, cheque="", limite=500, max_bytes=5 * 1024 * 1024):
     """Lee los archivos de esas carpetas (y subcarpetas), los decodifica y deja solo payloads y requerimientos.
     Devuelve lista de dict(origen, ruta, archivo, tipo, cheque, factura, fecha, codigo, total, pasos, fecha_archivo),
@@ -1818,6 +1938,12 @@ def gui():
             fila.addWidget(self.e_ch_buscar, 2)
             b = QPushButton("Buscar", objectName="primario"); b.clicked.connect(lambda: self._seguro(self.buscar_carpetas)); fila.addWidget(b)
             b = QPushButton("Abrir en Documento", objectName="secundario"); b.clicked.connect(lambda: self._seguro(self.abrir_encontrado)); fila.addWidget(b)
+            b = QPushButton("PowerShell para el CAPS", objectName="secundario")   # nuevo 1.12.4 (Julian): sin Python en el CAPS
+            b.setToolTip("Copia un PowerShell de solo lectura para pegar en el CAPS: busca DENTRO de los XML de NoAuthorizedPayloads,\n"
+                         "NoAuthorizedRequerimientosSAT y Error* (lo que hoy se hace con la vista previa) los cheques o facturas\n"
+                         "escritos en el campo de búsqueda (varios separados por coma o espacio), y dice cuáles aparecieron y cuáles no.\n"
+                         "Arriba del script: $Desde/$Hasta (fechas) y $Copiar = $true para llevarlos a Descargas.")
+            b.clicked.connect(lambda: self._seguro(self.copiar_ps_caps)); fila.addWidget(b)
             fila.addStretch(1); v.addLayout(fila)
             self.COLS_ENC = ("origen", "tipo", "cheque", "factura", "fecha", "codigo", "total", "fecha_archivo", "archivo", "carpeta")   # n28: factura
             self.tb_enc = QTableWidget(0, len(self.COLS_ENC)); self.tb_enc.setHorizontalHeaderLabels(self.COLS_ENC)
@@ -1826,6 +1952,16 @@ def gui():
             v.addWidget(self.tb_enc, 1)
             self.encontrados = []
             self.p_carpetas = p; self.tabs.addTab(p, "2 · Buscar en carpetas")
+
+        def copiar_ps_caps(self):                                                     # nuevo 1.12.4
+            lista = self.e_ch_buscar.text()
+            extra = [l.strip() for l in self.t_rutas.toPlainText().splitlines() if l.strip()]
+            ps = ps_buscar_no_autorizados(lista, extra=extra)
+            QApplication.clipboard().setText(ps)
+            n = len([x for x in re.split(r"[\s,;|]+", lista) if x.strip()])
+            self.escribir("PowerShell para el CAPS copiado (%s; solo lectura, ASCII). Pégalo en PowerShell del CAPS; "
+                          "arriba puedes poner $Desde/$Hasta y $Copiar = $true." % (
+                              "%d buscado%s" % (n, "" if n == 1 else "s") if n else "sin lista: muestra los 60 más nuevos"))
 
         def rutas_defecto(self):
             rs = rutas_pendientes(self.cfg)
