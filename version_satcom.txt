@@ -2,8 +2,8 @@
 # Un .exe con autor, descripcion y version se ve legitimo para el antivirus y para el usuario.
 VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=(3, 8, 0, 0),
-    prodvers=(3, 8, 0, 0),
+    filevers=(3, 10, 0, 0),
+    prodvers=(3, 10, 0, 0),
     mask=0x3f,
     flags=0x0,
     OS=0x40004,
@@ -17,12 +17,12 @@ VSVersionInfo(
         '040A04B0',
         [StringStruct('CompanyName', 'Julian Arroyave'),
          StringStruct('FileDescription', 'Centro de herramientas de soporte de facturacion electronica'),
-         StringStruct('FileVersion', '3.8.0.0'),
+         StringStruct('FileVersion', '3.10.0.0'),
          StringStruct('InternalName', 'SatcomHerramientas'),
          StringStruct('LegalCopyright', 'Julian Arroyave'),
          StringStruct('OriginalFilename', 'SatcomHerramientas.exe'),
          StringStruct('ProductName', 'Herramientas SatcomLa'),
-         StringStruct('ProductVersion', '3.8.0.0')])
+         StringStruct('ProductVersion', '3.10.0.0')])
     ]),
     VarFileInfo([VarStruct('Translation', [0x040A, 1200])])
   ]
