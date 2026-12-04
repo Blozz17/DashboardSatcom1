@@ -99,7 +99,7 @@ bandeja del sistema, aviso urgente una vez al día (POR VENCER), «Seguir donde 
 | Nombre en pantalla | Script | Versión | Qué hace |
 |---|---|---|---|
 | Pendientes | `pendientes.py` | 1.2 | Detecta solo los comprobantes con error o huecos (log_tramas_flip vía conciliador, consultaTramasFiltro para huecos de BillNo, web opcional), los agrupa por causa, aplica la regla de cada país y ejecuta con **un solo OK**. «¿Quedaron?» relee a los 1, 3 y 6 min. Informe HTML, seguimiento, correo al cliente (`cierre.py`). Acepta un folio o una lista por argumento |
-| ¿Qué hago con este rechazo? | `brujula.py` | 1.0 | Pegas uno o varios mensajes de error: semáforo (reenviar ya / corregir primero / no reenviar), si gasta número, pasos, botón a la herramienta y texto para el cliente. No se conecta a nada |
+| ¿Qué hago con este rechazo? | `brujula.py` | 1.1 | Pegas uno o varios mensajes de error: semáforo (reenviar ya / corregir primero / no reenviar), si gasta número, pasos, botón a la herramienta y texto para el cliente. No se conecta a nada |
 
 **Opera (OFIS / FLIP)**
 | Nombre | Script | Versión | Qué hace |
@@ -112,15 +112,15 @@ bandeja del sistema, aviso urgente una vez al día (POR VENCER), «Seguir donde 
 | Reenviar desde la BD o el log | `reprocesador_tramas.py` | 2.9 | Reenvía tramas FLIP/Opera Cloud al API desde la BD, el log de Opera o JSON pegado; copia `_BK_` de secuenciales y restauración; Kit remoto PowerShell (antes «Reprocesador de tramas») |
 | Mapa de buckets | `mapa_buckets.py` | 1.0.1 | TrxCode sin grupo `FLIP_TRX_BY_GRP`, códigos que cambian de grupo, buckets de impuestos mezclados; mensaje al hotel y T-SQL |
 | Desofuscador | `desofuscador.html` (+ `desofuscar.py` 1.1 CLI) | — | Pegas la columna `trama` de log_tramas_flip y la ves en JSON; compara dos. Offline |
-| Reemisión Costa Rica | `reemision_cr.py` | 1.4 | Rechazados de CR con **consecutivo nuevo** (ver §6) |
+| Reemisión Costa Rica | `reemision_cr.py` | 1.5 | Rechazados de CR con **consecutivo nuevo** (ver §6). 1.5: SECUENCIALES con RucEmisor vacío en toda la tabla = un solo emisor (MARINA) |
 | Reproceso web mySatcom | `reproceso_web.py` | 2.3 | Entra a la web, busca las facturas del ticket, lee el error real, baja el DTO, lo corrige con el Doctor y lo carga/reprocesa. Ensayo por defecto. También en Micros y Servidor |
 
 **Simphony**
 | Nombre | Script | Versión | Qué hace |
 |---|---|---|---|
-| Simphony: reenviar o reprocesar | `reprocesador_simphony.py` | 1.12 | Pegas cheques, TF_NUM o documentos; mira `TRANSACCION_FE`: si tiene requerimiento completo lo **reenvía con el mismo número** (`ProcesarComprobantesPendientes`); si no, reprocesa el payload por `/api/Harmony/PruebaV2` manteniendo el número o con consecutivo reservado. Busca en carpetas por cheque **o factura** (también últimos dígitos). Avisa país/emisor/tipo distinto y bloquea el envío real. Pone ClaveTecnica/Pin de CO antes de enviar. Ensayo y modo prueba por defecto. Botón «Reenvío avanzado…» |
-| Revisor de Simphony | `revisor_simphony.py` | 1.0.1 | Por qué un cheque no facturó: payloads de Harmony, mapeos (TaxMappingV2, TenderMediaMapping, ServiceChargeMapping) y T-SQL de fiscalDB |
-| Reenvío Simphony (avanzado) | `reenvio_simphony.py` | 1.2.4 | Solo Ctrl+K o desde «Reenvío avanzado…». Kit SQL + PowerShell para reenviar desde el CAPS los de `TRANSACCION_FE` en error (1) o pendientes (-1) **sin gastar secuencial** (Api Integraciones :8098 por TF_NUM o ApiClientV5 :9040 con TF_TRAMA_SAT). Nunca reenvía el payload |
+| Simphony: reenviar o reprocesar | `reprocesador_simphony.py` | 1.13 | Pegas cheques, TF_NUM o documentos; mira `TRANSACCION_FE`: si tiene requerimiento completo lo **reenvía con el mismo número** (`ProcesarComprobantesPendientes`); si no, reprocesa el payload por `/api/Harmony/PruebaV2` manteniendo el número o con consecutivo reservado. Busca en carpetas por cheque **o factura** (también últimos dígitos). Avisa país/emisor/tipo distinto y bloquea el envío real. Pone ClaveTecnica/Pin de CO antes de enviar. Ensayo y modo prueba por defecto. Botón «Reenvío avanzado…» |
+| Revisor de Simphony | `revisor_simphony.py` | 1.1 | Por qué un cheque no facturó: payloads de Harmony, mapeos (TaxMappingV2, TenderMediaMapping, ServiceChargeMapping) y T-SQL de fiscalDB. 1.1: el T-SQL también trae los TF_ESTADO 0 rechazados/error por TF_ESTADO_COMPROBANTE |
+| Reenvío Simphony (avanzado) | `reenvio_simphony.py` | 1.2.5 | Solo Ctrl+K o desde «Reenvío avanzado…». Kit SQL + PowerShell para reenviar desde el CAPS los de `TRANSACCION_FE` en error (1) o pendientes (-1) **sin gastar secuencial** (Api Integraciones :8098 por TF_NUM o ApiClientV5 :9040 con TF_TRAMA_SAT). Nunca reenvía el payload. 1.2.5: SQL 1b lista los TF_ESTADO 0 rechazados/error (no los envía) |
 | Doctor de tramas | `doctor_tramas.py` | 1.17 | (compartido con Opera) |
 
 **Micros** (sirve en **todos los países**, no solo Bolivia — corrección de Julian 03/12)
@@ -133,7 +133,7 @@ bandeja del sistema, aviso urgente una vez al día (POR VENCER), «Seguir donde 
 | Nombre | Script | Versión | Qué hace |
 |---|---|---|---|
 | Diagnóstico y chequeo («Salud del servidor») | `diagnostico_mysatcom.py` | 1.8.3 | mySatcom.config + BD: config, puertos, APIs/Swagger, colas RabbitMQ `Prod_*`, Seq, servicios/IIS/eventos/LogError_, bases, usuario del API, consecutivos, rechazos, buckets, **vencimiento de la firma** (sc_firma_emisor). Sin Python en el servidor arma PowerShell y T-SQL |
-| Diagnóstico de SP | `diagnostico_sp.py` | 1.1 | Nuevo 03/12 (ver §8). 1.1: búsqueda flexible (ceros de más/menos), impuestos globales vacíos con IVA por línea = aviso, cuenta solo líneas |
+| Diagnóstico de SP | `diagnostico_sp.py` | 1.2 | Nuevo 03/12 (ver §8). 1.1: búsqueda flexible (ceros de más/menos), impuestos globales vacíos con IVA por línea = aviso, cuenta solo líneas. 1.2: busca por folio/BillNo (flip_folioheaderinfo + fecha), avisa folio en cero (grossamount 0) e id_apiclient repetido |
 | Rescate FTP | `rescate_ftp.py` | 1.5 | Arma el PowerShell que ubica archivos en el FTP de mySatcom por fechas o documentos (también desde Excel/CSV) y los junta en Descargas |
 | Chequeo del servidor | `diagnostico_mysatcom.py --pulso` | — | Solo Ctrl+K (va en Salud del servidor) |
 | Conciliador de consecutivos | `conciliador.py` | 1.1.1 | Solo Ctrl+K. Cruza log_tramas_flip con sc_emision_documento: repetidos, folios dobles, huecos, números sobre el siguiente; rechazos. Solo lectura. Lo usa Pendientes |
@@ -148,7 +148,7 @@ bandeja del sistema, aviso urgente una vez al día (POR VENCER), «Seguir donde 
 | `avisos_ui.py` | 1.0 | Estilo común de alertas (rojo/ámbar/verde) |
 | `kit_web\SatcomKit.html` (+ `armar_kit.py`, `plantilla_kit.html`, `LEEME_kit.txt`) | 0.4 | **Kit para el servidor del cliente** (Marriott/Hilton: no se puede instalar ni correr .ps1). Un solo HTML que se baja de **Zoho WorkDrive** y abre en Edge/Chrome sin internet: brújula, trama, mySatcom.config pegado, consultas de solo lectura para SSMS + pegar el resultado, y (0.2) **Carpetas (Simphony)**: eliges NoAuthorizedPayloads/NoAuthorizedRequerimientosSAT y la lista del cliente; lee dentro de cada XML en el navegador (mismas reglas que el «PowerShell para el CAPS»). `armar_kit.py` saca las reglas de los .py (nada se duplica a mano) y la página se autoprueba contra la brújula de Python. Tras cambiar reglas: `python kit_web\armar_kit.py` y subir el .html |
 | `satcom_core.py` | 1.1 | Núcleo común: `desofuscar`/`ofuscar` (y 2), `parsear_cadena`, `leer_llaves`, `leer_mysatcom_config`, `conectar_sql` (ODBC nuevo→viejo, rutas sin SQL Browser, python-tds), `conectar_dsn`. Lo usan Reprocesador 2.9.2, Diagnóstico 1.8.5, Reprocesador Simphony 1.12.2, Reemisión CR 1.4.1, cargar_logs_bd 1.0.1 (y por ellos Pendientes, conciliador, flip_rx, Diagnóstico de SP) |
-| `estado_documento.py` | 1.0 | Nuevo 03/12 (pedido de Julian). En el buscador (número, clave, IdComprobante, folio, trama ofuscada o XML pegado) dice el **estado en la plataforma**: `sat_comprobante.dbo.com_log_comprobante_xml.co_estatus` + catálogo `sat_catalogo.dbo.sc_vista_estados_documentos` (4/7/19 autorizado, 10/15 rechazado, 2/20/52 en proceso, 50/17/16 error); si no está, si llegó a FLIP (`log_tramas_flip`, `id_apiclient` = `co_id_externo`) o está en Simphony (`TRANSACCION_FE`). Solo lectura, conexión del mySatcom.config. CLI: `python estado_documento.py FE100003` |
+| `estado_documento.py` | 1.1 | Nuevo 03/12 (pedido de Julian). En el buscador (número, clave, IdComprobante, folio, trama ofuscada o XML pegado) dice el **estado en la plataforma**: `sat_comprobante.dbo.com_log_comprobante_xml.co_estatus` + catálogo `sat_catalogo.dbo.sc_vista_estados_documentos` (4/7/19 autorizado, 10/15 rechazado, 2/20/52 en proceso, 50/17/16 error); si no está, si llegó a FLIP (`log_tramas_flip`, `id_apiclient` = `co_id_externo`) o está en Simphony (`TRANSACCION_FE`). Solo lectura, conexión del mySatcom.config. CLI: `python estado_documento.py FE100003`. 1.1: el cruce id_apiclient = co_id_externo solo vale cerca de la fecha del envío de FLIP (HRSJ); Simphony muestra TF_ESTADO_COMPROBANTE |
 | `visor_json.py` | 1.0 | JSON a pantalla completa: desofusca Base64, formatea, busca sin tildes ni mayúsculas, resalta todo, «3 de 12», Enter/F3/Shift+F3, Esc |
 | `informe_dia.py` | 1.2 | «Informe del día» HTML, «Para hoy, en este orden», tendencia; `Revision diaria.bat` / `Programar revision diaria.bat` (tarea programada de usuario) |
 | `seguimiento.py` | 1.2 | `seguimiento_<servidor>.json`: nuevos, resueltos, días que lleva |
@@ -156,7 +156,7 @@ bandeja del sistema, aviso urgente una vez al día (POR VENCER), «Seguir donde 
 | `cierre.py` | 1.2 | Correo de cierre para el cliente + CSV de evidencia (nunca se envía solo) |
 | `in_a_dto.py` | 1.1.1 | Trama In del POS (`InComprobante_*.txt`) → DTO de mySatcom |
 | `cargar_logs_bd.py` | 1.0 | Carga logs del OFIS en log_tramas_flip **solo del laboratorio** |
-| `reglas_pais.json` | v2 | Reglas por país y catálogo de mensajes de rechazo (`mensajes`: patrón, causa, acción, fix, `no_reenviar`). Se edita sin tocar código |
+| `reglas_pais.json` | v3 | Reglas por país y catálogo de mensajes de rechazo (`mensajes`: patrón, causa, acción, fix, `no_reenviar`). Se edita sin tocar código |
 | `catalogo_bolivia.json` | — | Catálogo de Bolivia |
 | `trama_config.json` | — | Config por hotel para Tramas |
 | `bitacora.jsonl` | — | Historial de acciones (una línea JSON por acción) |
@@ -199,7 +199,7 @@ Las versiones reales salen de la línea `VERSION = …` de cada script.
 ## 5. Pruebas y compilación
 
 ### Pruebas
-- `Correr pruebas.bat` o `python pruebas\correr_todas.py` (unittest, solo Python). **Último resultado: 498 de 498 (03/12, Diagnóstico de SP 1.1).**
+- `Correr pruebas.bat` o `python pruebas\correr_todas.py` (unittest, solo Python). **Último resultado: 530 de 530 (03/12, paquete de pulido HRSJ/MARINA).**
 - **Escenarios en el lab (03/12, Julian autorizó gastar secuenciales solo en su lab; el portal localhost:9020 no apunta al ente, basta con que llegue):**
   Opera número nuevo (FE100004) y mismo número llegan al portal ✔; blindaje «intento más nuevo del folio» ✔.
   Simphony: el POS entra por `POST /api/Harmony/col` (multipart `payloadSatcom`); sin ClaveTecnica responde código 3, **gasta el secuencial** y deja la fila en **TF_ESTADO 6 (Ingresado)**, que el servicio no toma ni `ProcesarComprobantesPendientes` mueve.
@@ -245,11 +245,11 @@ Las versiones reales salen de la línea `VERSION = …` de cada script.
   En el cliente MARINA (Ecodesarrollo Papagayo, CR) el sender usa el DSN `FiscalDB` con `generar_secuencial=1` y `schema_secuencial=FiscalDB.`: la tabla real **sigue sin confirmar** (se pidió `SELECT * FROM FiscalDB.SECUENCIALES;`).
   **Julian (03/12): Sybase es solo de Micros.** Simphony (y su fiscalDB) va en SQL Server → consultas de SSMS.
   **MARINA en producción (03/12, CAPS `POS-MARCAPS01WS\SQLEXPRESS`, solo lectura):** `SECUENCIALES` tiene **RucEmisor NULL en todas las filas**
-  (Reemisión CR 1.4 exige RucEmisor = cédula → se detendría: corregir para aceptar la única fila vacía); `Secuencia` = **último usado** (confirmado contra TRANSACCION_FE);
+  (**hecho en Reemisión CR 1.5**: si ninguna fila trae RucEmisor, toma la de la serie); `Secuencia` = **último usado** (confirmado contra TRANSACCION_FE);
   tipos 98 «Nota de Consumo» y 97 «Anulación Nota Consumo» además de 01/03/04; `TF_NUMERO_DOCUMENTO` = `001-00002-0000005217` (sin el tipo: buscar también por tipo).
-  El Reprocesador Simphony busca el número en la BD solo exacto → hacerlo flexible. Purga a 90 días (`PurgarDatosBDD`): lo viejo solo está en carpetas. En 90 días todo estaba en estado 0.
+  **Hecho en Reprocesador Simphony 1.13**: el número se busca flexible (5217, 0000005217, 001-00002-01-0000005217, consecutivo de 20, clave de 50 por TF_CLAVE_ACCESO; otro tipo = otro documento). Purga a 90 días (`PurgarDatosBDD`): lo viejo solo está en carpetas. En 90 días todo estaba en estado 0.
   **Pero TF_ESTADO 0 no es «autorizado»:** `TF_ESTADO_COMPROBANTE` traía Autorizado 4859, **En proceso del Autorizador 233, Rechazado 20**, Error al procesar 5, Error Envio Autorizador 1, Error de conexion 1.
-  Revisor/Reenvío/Diagnóstico filtran solo por TF_ESTADO (<> 0, IN (1,-1)) → **no ven esos rechazos**: hay que mirar también TF_ESTADO_COMPROBANTE. Todas las filas guardan TF_TRAMA_SAT y payload; cheques se repiten (máx. 2).
+  **Hecho (03/12)**: Reprocesador 1.13 (TF_ESTADO 0 + Rechazado en CR → consecutivo nuevo; Error/En proceso → nada, ver el portal), Revisor 1.1, Reenvío 1.2.5 y el buscador (estado_documento 1.1) miran TF_ESTADO_COMPROBANTE. Falta `diagnostico_mysatcom.py`. Todas las filas guardan TF_TRAMA_SAT y payload; cheques se repiten (máx. 2).
   `TF_CLAVE_ACCESO` (50) trae el consecutivo completo y la cédula → sirve para buscar el número.
   Los 20 rechazados y 7 errores (sep–dic) tienen `TF_MENSAJE` NULL y `TF_PAYLOAD_RESPONSE` es la respuesta al POS (código 1, sin motivo):
   **el motivo del rechazo de Hacienda no está en fiscalDB**, solo en mySatcom (portal). PartnerId de la respuesta = `001-00003-04-0000031064` (con tipo).
