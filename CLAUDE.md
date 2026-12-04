@@ -133,7 +133,7 @@ bandeja del sistema, aviso urgente una vez al día (POR VENCER), «Seguir donde 
 | Nombre | Script | Versión | Qué hace |
 |---|---|---|---|
 | Diagnóstico y chequeo («Salud del servidor») | `diagnostico_mysatcom.py` | 1.8.3 | mySatcom.config + BD: config, puertos, APIs/Swagger, colas RabbitMQ `Prod_*`, Seq, servicios/IIS/eventos/LogError_, bases, usuario del API, consecutivos, rechazos, buckets, **vencimiento de la firma** (sc_firma_emisor). Sin Python en el servidor arma PowerShell y T-SQL |
-| Diagnóstico de SP | `diagnostico_sp.py` | 1.0 | Nuevo 03/12 (ver §8) |
+| Diagnóstico de SP | `diagnostico_sp.py` | 1.1 | Nuevo 03/12 (ver §8). 1.1: búsqueda flexible (ceros de más/menos), impuestos globales vacíos con IVA por línea = aviso, cuenta solo líneas |
 | Rescate FTP | `rescate_ftp.py` | 1.5 | Arma el PowerShell que ubica archivos en el FTP de mySatcom por fechas o documentos (también desde Excel/CSV) y los junta en Descargas |
 | Chequeo del servidor | `diagnostico_mysatcom.py --pulso` | — | Solo Ctrl+K (va en Salud del servidor) |
 | Conciliador de consecutivos | `conciliador.py` | 1.1.1 | Solo Ctrl+K. Cruza log_tramas_flip con sc_emision_documento: repetidos, folios dobles, huecos, números sobre el siguiente; rechazos. Solo lectura. Lo usa Pendientes |
@@ -199,7 +199,7 @@ Las versiones reales salen de la línea `VERSION = …` de cada script.
 ## 5. Pruebas y compilación
 
 ### Pruebas
-- `Correr pruebas.bat` o `python pruebas\correr_todas.py` (unittest, solo Python). **Último resultado: 491 de 491 (03/12, búsqueda flexible en carpetas de Simphony: Reprocesador 1.12.5, Kit 0.4).**
+- `Correr pruebas.bat` o `python pruebas\correr_todas.py` (unittest, solo Python). **Último resultado: 498 de 498 (03/12, Diagnóstico de SP 1.1).**
 - **Escenarios en el lab (03/12, Julian autorizó gastar secuenciales solo en su lab; el portal localhost:9020 no apunta al ente, basta con que llegue):**
   Opera número nuevo (FE100004) y mismo número llegan al portal ✔; blindaje «intento más nuevo del folio» ✔.
   Simphony: el POS entra por `POST /api/Harmony/col` (multipart `payloadSatcom`); sin ClaveTecnica responde código 3, **gasta el secuencial** y deja la fila en **TF_ESTADO 6 (Ingresado)**, que el servicio no toma ni `ProcesarComprobantesPendientes` mueve.
@@ -370,10 +370,11 @@ Después del arreglo del SP devolvió el cliente completo. Julian también revis
 2. CR: tabla real del secuencial en el Sybase del sender (MARINA); código de referencia 16 en la reemisión; paso 3 opcional (subir lotes a testing/producción desde la herramienta).
 3. Bolivia: revisar en Opera/FLIP por qué no viaja el CAJERO en Los Tajibos (y el aviso «spflip_bo_detalles_rbi no retorna información»).
 4. Ecuador: encontrar el TrxCode sin grupo de Giardini (folios 3854891 y 3852886) en Mapa de buckets.
-5. Diagnóstico de SP: primera prueba real de Julian contra la BD.
+5. Diagnóstico de SP: **probado en producción HRSJ (03/12)** con 00100001040000084652: cliente OK tras el arreglo; `spflip_cr_imp_globales_recalculado_wa` vacío porque el IVA va por línea en `spflip_cr_detalles_recalculado_wa` (normal). Ojo: IVA por línea 19973.18 vs TotalImpuesto 19973.17. Falta confirmar en el portal que quedó autorizado. 1.1 sin compilar.
 6. Pendientes todavía no lista lo de `NoAuthorizedRequerimientosSAT` (solo el buscador).
 7. Origen de las reglas `bo_sello_3min` y `ec_ruc_pruebas` (no están en fuentes oficiales).
-8. `log_tramas_flip.estado`: significado de cada valor sin confirmar (SARA no lo sabe; ver `APRENDIDO_DE_SARA.md`).
+8. `log_tramas_flip.estado`: en producción HRSJ (03/12) solo hay **NULL** (38.073, hasta hoy) y **3** (777, último 27/11); nada de -1/0/1. El conciliador trata 3 como error (`ESTADOS_NUM`): falta ver `detalle_proceso` de los 3 para confirmarlo.
+   Mismo día: `sc_emision_documento` en HRSJ tiene `ed_num_siguiente` (decimal) e `ed_info_adicional` (xml), no `ed_secuencial_actual` (SARA se equivocó).
 9. Generador de trama de CR y EC en flip_rx (esperaba logs del OFIS); fiscalDB en MySQL necesitaría otro conector.
 10. (Resuelto 03/12: el `LEEME.txt` viejo se quitó.)
 

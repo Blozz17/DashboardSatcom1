@@ -29,7 +29,7 @@ from collections import OrderedDict
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-VERSION = "1.0.1"                       # cambio 03/12/2026: BEGIN TRAN aparte del EXEC (error 266 en el lab)
+VERSION = "1.1"                         # cambio 03/12/2026: búsqueda flexible, IVA por línea, conteo de líneas (HRSJ)
 
 BASE_SP = "sat_logging"
 BASE_CATALOGO = "sat_catalogo"
@@ -142,14 +142,39 @@ def evaluar(parte, conjuntos, error=None, texto=""):
             return "AVISO", "Devuelve el nombre (%s) pero sin número de identificación." % nombre
         return "OK", "Cliente: %s%s" % (nombre, (" · " + str(ident)) if not _vacio(ident) else "")
     if parte == "detalles":
-        if filas == 0:
+        lineas = len(conjuntos[0][1]) if conjuntos else 0           # cambio 1.1: solo el 1.er resultado son líneas
+        if lineas == 0:
             return "ERROR", "No devuelve detalles: la factura sale sin líneas." + (" " + pista if pista else "")
-        return "OK", "%d línea(s) de detalle" % filas
+        imp = impuestos_por_linea(conjuntos)
+        return "OK", "%d línea(s) de detalle%s" % (lineas, (", %d con impuesto por línea" % imp) if imp else "")
     if parte in ("info_comprobante", "impuestos_globales", "formas_pago") and filas == 0:
         return "ERROR", "No devuelve nada: falta %s en la factura." % PARTES_DESC.get(parte, parte)
     if filas == 0:
         return "AVISO", "No devuelve filas (puede ser normal para esta parte)."
     return "OK", "%d fila(s)" % filas
+
+
+def impuestos_por_linea(conjuntos):
+    """nuevo 1.1: filas de impuesto que el SP de detalles trae por línea (CodigoImpuesto + ValorImpuesto)."""
+    n = 0
+    for cols, fs in (conjuntos or [])[1:]:
+        cs = [str(c).lower() for c in cols]
+        if "codigoimpuesto" in cs and "valorimpuesto" in cs and "numerodocumento" not in cs:   # no exoneraciones
+            n += len(fs)
+    return n
+
+
+def ajustar_impuestos_globales(partes):
+    """nuevo 1.1 (HRSJ): si impuestos_globales viene vacío pero el detalle trae el impuesto por línea,
+    no es un error: el IVA viaja en cada línea."""
+    glob = next((p for p in partes if p["parte"] == "impuestos_globales"), None)
+    det = next((p for p in partes if p["parte"] == "detalles"), None)
+    if not glob or not det or glob.get("error") or not glob.get("ejecutado"):
+        return
+    if sum(len(f) for _, f in glob.get("conjuntos") or []) == 0 and impuestos_por_linea(det.get("conjuntos")):
+        glob["nivel"] = "AVISO"
+        glob["mensaje"] = ("No devuelve filas, pero el SP de detalles trae el impuesto por línea: "
+                           "es normal si este emisor arma el IVA en cada línea.")
 
 
 PARTES_DESC = {p: d for _, (p, _s, d) in PARTES.items()}
@@ -307,7 +332,29 @@ def buscar_caso(c, valor, consultar=None):
             _, filas = consultar("SELECT TOP (10) %s FROM [dbo].[log_tramas_flip] WITH (NOLOCK) "
                                  "WHERE numero_comprobante LIKE ? ORDER BY fecha_in DESC" % cols, (like,))
     nombres = [x.strip() for x in cols.split(",")]
-    return [dict(zip(nombres, f)) for f in filas]
+    casos = [dict(zip(nombres, f)) for f in filas]
+    if not casos:                                                   # nuevo 1.1: búsqueda flexible (HRSJ, 19 dígitos)
+        cola = re.sub(r"\D", "", v)[-6:].lstrip("0")
+        if len(cola) >= 3:
+            _, filas = consultar("SELECT TOP (50) %s FROM [dbo].[log_tramas_flip] WITH (NOLOCK) "
+                                 "WHERE fecha_in >= DATEADD(day, -60, GETDATE()) AND numero_comprobante LIKE ? "
+                                 "ORDER BY fecha_in DESC" % cols, ("%" + cola,))
+            casos = [c2 for c2 in (dict(zip(nombres, f)) for f in filas)
+                     if coincide_flexible(v, c2.get("numero_comprobante"))]
+            for c2 in casos:
+                c2["_como"] = "flexible"
+    return casos
+
+
+def coincide_flexible(buscado, numero):
+    """nuevo 1.1: mismo número aunque sobren o falten ceros (0010000104000084652 ~ 00100001040000084652).
+    Si lo buscado es corto (10 dígitos o menos) basta con que el número termine en esos dígitos."""
+    b, n = re.sub(r"\D", "", str(buscado or "")), re.sub(r"\D", "", str(numero or ""))
+    if not b.strip("0") or not n:
+        return False
+    if b.replace("0", "") == n.replace("0", "") and n.endswith(b[-6:].lstrip("0")):
+        return True
+    return len(b) <= 10 and n.lstrip("0").endswith(b.lstrip("0"))
 
 
 def json_caso(c, id_fila, consultar=None):
@@ -365,6 +412,9 @@ def diagnosticar(c, valor, pais=None, ejecutar=True, id_apiclient=None, api=None
                              "de los últimos 60 días)." % valor)
         return rep
     caso = rep["casos"][0]
+    if caso.get("_como") == "flexible":                             # nuevo 1.1
+        rep["avisos"].append("«%s» no estaba tal cual; tomé %s (mismo número con otros ceros o prefijo)."
+                             % (valor, caso.get("numero_comprobante")))
     if id_apiclient:
         caso = next((x for x in rep["casos"] if str(x.get("id_apiclient")) == str(id_apiclient)), caso)
     rep["caso"] = caso
@@ -398,6 +448,7 @@ def diagnosticar(c, valor, pais=None, ejecutar=True, id_apiclient=None, api=None
                 r["error"] = ex
             r["nivel"], r["mensaje"] = evaluar(parte, r["conjuntos"], r["error"], texto)
         rep["partes"].append(r)
+    ajustar_impuestos_globales(rep["partes"])                       # nuevo 1.1
     return rep
 
 
