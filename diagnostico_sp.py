@@ -29,7 +29,7 @@ from collections import OrderedDict
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-VERSION = "1.0"
+VERSION = "1.0.1"                       # cambio 03/12/2026: BEGIN TRAN aparte del EXEC (error 266 en el lab)
 
 BASE_SP = "sat_logging"
 BASE_CATALOGO = "sat_catalogo"
@@ -262,12 +262,12 @@ def ejecutar_seguro(c, sp, id_trx, base=BASE_SP, conectar=None):
         conectar = RP.conectar_sql
     cn = conectar(c, base)
     try:
-        try:
-            cn.autocommit = False
-        except Exception:
-            pass
+        # cambio v1.0.1 (probado en el lab 03/12): con parámetros pyodbc manda el lote dentro de sp_executesql y un
+        # BEGIN TRAN ahí adentro da el error 266 («Transaction count after EXECUTE…») en TODOS los SP. La transacción se
+        # abre aparte, sin parámetros, con autocommit (sin transacciones implícitas), y el finally hace ROLLBACK.
         cur = cn.cursor()
-        cur.execute("SET LOCK_TIMEOUT 5000; SET NOCOUNT ON; BEGIN TRAN; EXEC [dbo].[%s] ?;" % sp, (int(id_trx),))
+        cur.execute("SET LOCK_TIMEOUT 5000; SET NOCOUNT ON; BEGIN TRAN;")
+        cur.execute("EXEC [dbo].[%s] ?;" % sp, (int(id_trx),))
         conjuntos = []
         while True:
             if cur.description:
