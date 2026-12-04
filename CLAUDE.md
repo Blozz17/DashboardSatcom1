@@ -80,7 +80,11 @@ o con el .exe `SatcomHerramientas.exe` (que pide la clave).
 ### Inicio actual (v3.12 en código, la cadena `VERSION` sigue en "3.10" porque una prueba la fija)
 **v3.12 (03/12, bloque 1 de diseño):** franja fija bajo las pestañas con el modo (rojo «ENVÍOS REALES PERMITIDOS» / verde «Solo lectura»; clic alterna el candado),
 buscador compacto (sin chips de sugerencias; recientes y pista se ocultan dentro de un sistema), en la búsqueda sale **primero el estado** del documento y luego los archivos,
-Control/Hoteles/Checklist/Bitácora se reacomodan en pantallas angostas (nada cortado a ~800 px), textos más claros. Bloque 2 (ítems 3, 6, 8, 9, 10) sin hacer.
+Control/Hoteles/Checklist/Bitácora se reacomodan en pantallas angostas (nada cortado a ~800 px), textos más claros.
+**v3.13 (03/12, bloque 2):** Recientes = 3 con número/folio y hora + «ver más» (`etiqueta_reciente`); Centro de control sin reloj gigante
+ni «Módulos abiertos»: KPI **Pendientes / Rechazos de hoy / Por vencer** (firma, rangos y resoluciones), cada uno abre su lista;
+un solo estilo de título (`QSS_TITULOS`, sin mayúsculas forzadas); Bitácora: una línea por búsqueda (archivos + estado, `_bit_parte`)
+y sin rutas completas en pantalla (`sin_rutas`); Ctrl+K con «Últimos usados», grupos Sistemas/Herramientas/Acciones y la tecla a la derecha.
 Pregunta **«¿De qué quieres trabajar hoy?»** con 4 tarjetas de sistema (teclas 1–4). Dentro de cada sistema salen primero
 **Pendientes** y **«¿Qué hago con este rechazo?»** (están en todos), y luego las herramientas de ese sistema.
 «Más» ya no se muestra (la clave `mas` existe solo por pruebas viejas). Las redundantes quedan **solo en Ctrl+K**.
@@ -194,7 +198,7 @@ En el proyecto de Claude además: `RESUMEN_DETALLADO.md` (26/11), `docs_satcom\`
 ## 5. Pruebas y compilación
 
 ### Pruebas
-- `Correr pruebas.bat` o `python pruebas\correr_todas.py` (unittest, solo Python). **Último resultado: 466 de 466 (03/12, Pendientes lee el portal).**
+- `Correr pruebas.bat` o `python pruebas\correr_todas.py` (unittest, solo Python). **Último resultado: 473 de 473 (03/12, dashboard v3.13 bloque 2 de diseño).**
 - **Escenarios en el lab (03/12, Julian autorizó gastar secuenciales solo en su lab; el portal localhost:9020 no apunta al ente, basta con que llegue):**
   Opera número nuevo (FE100004) y mismo número llegan al portal ✔; blindaje «intento más nuevo del folio» ✔.
   Simphony: el POS entra por `POST /api/Harmony/col` (multipart `payloadSatcom`); sin ClaveTecnica responde código 3, **gasta el secuencial** y deja la fila en **TF_ESTADO 6 (Ingresado)**, que el servicio no toma ni `ProcesarComprobantesPendientes` mueve.

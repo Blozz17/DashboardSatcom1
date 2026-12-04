@@ -309,6 +309,14 @@ F_DISPLAY = ["Bahnschrift", "DIN Alternate", "Inter Display", "Inter", "Segoe UI
 F_TEXTO = ["Segoe UI Variable Text", "Segoe UI", "Inter", "Helvetica Neue", "Arial"]
 F_MONO = ["Cascadia Mono", "Consolas", "DejaVu Sans Mono", "Menlo"]
 
+# nuevo v3.13: todos los títulos de sección con el mismo estilo (antes había tres: MAYÚSCULAS espaciadas,
+# minúscula espaciada y negrita grande). Va al final de la hoja para ganarle al tema compartido.
+QSS_TITULOS = """
+#seccion, #grupo { font-family: @f_display; font-size: 16px; font-weight: 600; color: @ink; letter-spacing: 0px; }
+QPushButton#vista:checked { font-weight: 500; }
+"""
+# (la pestaña activa en negrita se cortaba: «Centro de contro»; la marca la da el color y la raya)
+
 QSS = """
 QWidget { color: @ink; font-family: @f_texto; font-size: 13px; }
 QMainWindow { background: @canvas; }
@@ -351,7 +359,7 @@ QPushButton#secundario { background: transparent; border: 1px solid @line; borde
 QPushButton#secundario:hover, QPushButton#secundario:focus { border-color: @accent; color: @accent; }
 QPushButton#secundario:disabled { color: @muted; }
 QPushButton#reciente { background: transparent; border: 1px solid @line; border-radius: 12px; color: @muted;
-                       padding: 4px 10px; font-family: @f_mono; font-size: 11px; }
+                       padding: 4px 10px; font-size: 12px; }
 QPushButton#reciente:hover { border-color: @accent; color: @accent; }
 QPushButton#opcion { background: transparent; border: 1px solid @line; border-radius: 8px; color: @muted;
                      padding: 7px 12px; font-weight: 500; }
@@ -1034,6 +1042,55 @@ def archivos_para_buscar(carpetas, recientes, limite=400):
 
 
 # ---- radar de rechazos ----
+RE_RUTA = re.compile(r"(?:[A-Za-z]:\\|\\\\)[^\s\"'«»|,;]*(?:\\[^\s\"'«»|,;\\]*)*")
+
+
+def sin_rutas(texto):
+    """Nuevo v3.13: en pantalla, solo el nombre del archivo (C:\\Users\\…\\x.log -> x.log): en el servidor del
+    cliente no se muestra la ruta de la carpeta del usuario. El archivo de la bitácora no cambia."""
+    return RE_RUTA.sub(lambda m: os.path.basename(m.group(0).rstrip("\\/")) or m.group(0), str(texto or ""))
+
+
+def etiqueta_reciente(ruta, cuando=None, ahora=None):
+    """Nuevo v3.13: «Comprobante …476765 · hoy 14:02» en vez de «Comprobante_262155286419476765.xml».
+    cuando = 'AAAA-MM-DD HH:MM' de la revisión; si no hay, la fecha del archivo."""
+    base = os.path.basename(str(ruta).rstrip("\\/")) or str(ruta)
+    nombre = os.path.splitext(base)[0] if os.path.splitext(base)[1] else base
+    nums = re.findall(r"\d{5,}", nombre)                 # «2026-08-28» no es un folio: se deja el nombre
+    if nums:
+        n = max(nums, key=len)
+        pre = re.match(r"[A-Za-zÁÉÍÓÚáéíóúñÑ]+", nombre)
+        txt = ((pre.group(0)[:14] + " ") if pre and not nombre.startswith(n) else "") + (n if len(n) <= 9 else "…" + n[-6:])
+    else:
+        txt = nombre if len(nombre) <= 22 else nombre[:21] + "…"
+    ahora = ahora or datetime.now()
+    f = None
+    try:
+        f = datetime.strptime(str(cuando)[:16], "%Y-%m-%d %H:%M") if cuando else datetime.fromtimestamp(os.path.getmtime(ruta))
+    except (ValueError, OSError, TypeError):
+        f = None
+    if not f:
+        return txt
+    dias = (ahora.date() - f.date()).days
+    return "%s · %s" % (txt, ("hoy " if dias == 0 else "ayer " if dias == 1 else f.strftime("%d/%m ")) + f.strftime("%H:%M"))
+
+
+def grupo_paleta(nombre):
+    """Nuevo v3.13: grupo de un comando de Ctrl+K (Sistemas / Herramientas / Acciones)."""
+    if nombre.startswith("Sistema "):
+        return "Sistemas"
+    if nombre.startswith("Abrir ") and not nombre.startswith(("Abrir la carpeta", "Abrir el ")):
+        return "Herramientas"
+    return "Acciones"
+
+
+def _entero(v):                                          # nuevo v3.13
+    try:
+        return int(v or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
 def radar(F, logs):
     """Por hotel y dia: folios, aceptados, rechazados, motivo principal, tendencia vs el dia anterior."""
     por = {}
@@ -1297,7 +1354,7 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
         return t * t * (3 - 2 * t)
 
     def hoja_estilo():
-        hoja = QSS + (ST.QSS_TEMA if es_midnight(T) else "")      # nuevo: hoja del tema compartido
+        hoja = QSS + (ST.QSS_TEMA if es_midnight(T) else "") + QSS_TITULOS   # cambio v3.13: un solo estilo de título
         valores = dict(T, f_display=", ".join('"%s"' % f for f in F_DISPLAY),
                        f_texto=", ".join('"%s"' % f for f in F_TEXTO), f_mono=", ".join('"%s"' % f for f in F_MONO))
         for clave in sorted(valores, key=len, reverse=True):
@@ -1856,6 +1913,17 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
         def sizeHint(self):                                  # v3.12: van en una fila que baja de línea (Flujo)
             return QSize(190, 84)
 
+        def al_clic(self, fn, ayuda=""):                     # nuevo v3.13: el KPI abre su lista con un clic
+            self._fn = fn
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
+            self.setToolTip(ayuda)
+
+        def mousePressEvent(self, e):
+            fn = getattr(self, "_fn", None)
+            if fn and e.button() == Qt.MouseButton.LeftButton:
+                return fn()
+            super().mousePressEvent(e)
+
         def poner(self, numero, nota="", color=None):
             self.numero, self.nota = str(numero), nota
             if color:
@@ -2038,6 +2106,18 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
             p.drawText(caja.adjusted(32, 0, -12, 0), IZQ, texto)
 
     # ── paleta de comandos (Ctrl+K) ──
+    class Atajo(QStyledItemDelegate):                            # nuevo v3.13: «1», «Ctrl+2», «F11» a la derecha
+        def paint(self, p, opcion, indice):
+            super().paint(p, opcion, indice)
+            atajo = indice.data(Qt.ItemDataRole.UserRole + 1)
+            if atajo:
+                p.save()
+                p.setPen(C("muted"))
+                p.setFont(fuente(F_MONO, 11))
+                p.drawText(QRectF(opcion.rect).adjusted(0, 0, -14, 0),
+                           int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter), str(atajo))
+                p.restore()
+
     class Paleta(QWidget):
         def __init__(self, ventana):
             super().__init__(ventana.fondo)
@@ -2061,6 +2141,8 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
             c.addWidget(raya)
             self.lista = QListWidget()
             self.lista.setFixedHeight(300)
+            self.lista.setItemDelegate(Atajo(self.lista))             # nuevo v3.13: tecla a la derecha
+            self.atajos = {}
             self.lista.itemActivated.connect(lambda _: self.ejecutar())
             self.lista.itemClicked.connect(lambda _: self.ejecutar())
             c.addWidget(self.lista)
@@ -2081,14 +2163,50 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
             if e.key() == Qt.Key.Key_Escape:
                 return self.cerrar()
             if e.key() in (Qt.Key.Key_Down, Qt.Key.Key_Up):
-                f = self.lista.currentRow() + (1 if e.key() == Qt.Key.Key_Down else -1)
-                self.lista.setCurrentRow(max(0, min(self.lista.count() - 1, f)))
+                paso = 1 if e.key() == Qt.Key.Key_Down else -1
+                f = self.lista.currentRow() + paso
+                while 0 <= f < self.lista.count() and not self._elegible(f):   # v3.13: salta los títulos de grupo
+                    f += paso
+                if 0 <= f < self.lista.count():
+                    self.lista.setCurrentRow(f)
                 return
             super().keyPressEvent(e)
+
+        def _elegible(self, fila):
+            it = self.lista.item(fila)
+            return bool(it and it.flags() & Qt.ItemFlag.ItemIsSelectable)
+
+        def _titulo(self, texto):                                    # nuevo v3.13: «Sistemas», «Herramientas», …
+            it = QListWidgetItem(texto.upper())
+            it.setFlags(Qt.ItemFlag.NoItemFlags)
+            f = it.font()
+            f.setPointSizeF(max(f.pointSizeF() - 2, 7))
+            f.setBold(True)
+            it.setFont(f)
+            it.setForeground(C("muted"))
+            self.lista.addItem(it)
+
+        def _comando(self, nombre, fn):
+            it = QListWidgetItem(nombre)
+            it.setData(Qt.ItemDataRole.UserRole, ("cmd", fn))
+            it.setData(Qt.ItemDataRole.UserRole + 2, nombre)
+            atajo = self.atajos.get(nombre)
+            if atajo:
+                it.setData(Qt.ItemDataRole.UserRole + 1, atajo)
+            self.lista.addItem(it)
+
+        grupo_de = staticmethod(lambda nombre: grupo_paleta(nombre))
+
+        def usados(self):
+            v = self.v.cfg.value("paleta_usados", [])
+            return [v] if isinstance(v, str) else list(v or [])
 
         def abrir(self):
             self.setGeometry(self.v.fondo.rect())
             self.comandos = self.v.comandos()
+            self.atajos = {"Sistema %s: todas sus herramientas" % s["nombre"]: s["tecla"] for s in SISTEMAS.values()}   # v3.13
+            self.atajos.update({"Ir a %s" % n: "Ctrl+%d" % (i + 1) for i, (_, n) in enumerate(self.v.VISTAS)})
+            self.atajos["Pantalla completa"] = "F11"
             self.entrada.clear()
             self.filtrar("")
             self.show()
@@ -2105,19 +2223,34 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
                 it = QListWidgetItem("Buscar «%s» en logs y tramas" % texto)
                 it.setData(Qt.ItemDataRole.UserRole, ("buscar", texto))
                 self.lista.addItem(it)
-            for nombre, fn in self.comandos:
-                if not texto or subsecuencia(texto, nombre.lower()):
-                    it = QListWidgetItem(nombre)
-                    it.setData(Qt.ItemDataRole.UserRole, ("cmd", fn))
-                    self.lista.addItem(it)
-            if self.lista.count():
-                self.lista.setCurrentRow(0)
+            # cambio v3.13: «Últimos usados» arriba (sin filtro) y luego por grupos, con la tecla a la derecha
+            hay = [(n, fn) for n, fn in self.comandos if not texto or subsecuencia(texto, n.lower())]
+            if not texto:
+                por_nombre = dict(self.comandos)
+                ult = [n for n in self.usados() if n in por_nombre][:5]
+                if ult:
+                    self._titulo("Últimos usados")
+                    for n in ult:
+                        self._comando(n, por_nombre[n])
+            for g in ("Sistemas", "Herramientas", "Acciones"):
+                del_grupo = [(n, fn) for n, fn in hay if self.grupo_de(n) == g]
+                if del_grupo:
+                    self._titulo(g)
+                    for n, fn in del_grupo:
+                        self._comando(n, fn)
+            for f in range(self.lista.count()):
+                if self._elegible(f):
+                    self.lista.setCurrentRow(f)
+                    break
 
         def ejecutar(self):
             it = self.lista.currentItem()
-            if not it:
+            if not it or not it.data(Qt.ItemDataRole.UserRole):
                 return
             tipo, dato = it.data(Qt.ItemDataRole.UserRole)
+            nombre = it.data(Qt.ItemDataRole.UserRole + 2)
+            if nombre:                                               # nuevo v3.13: para «Últimos usados»
+                self.v.cfg.setValue("paleta_usados", ([nombre] + [x for x in self.usados() if x != nombre])[:8])
             self.cerrar()
             if tipo == "buscar":
                 self.v.buscar_global(dato)
@@ -2695,7 +2828,8 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
             izq = QVBoxLayout()
             izq.setSpacing(0)
             self.l_hora_grande = QLabel("", objectName="horaGrande")
-            izq.addWidget(self.l_hora_grande)
+            self.l_hora_grande.hide()                                # cambio v3.13: sin reloj gigante (la hora va arriba)
+            izq.addWidget(QLabel("Hoy", objectName="grupo"))
             self.l_control_sub = QLabel("", objectName="suave")
             izq.addWidget(self.l_control_sub)
             cab.addLayout(izq, 1)
@@ -2715,12 +2849,21 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
             caja_k, kp = caja_flujo(10, 10)                          # cambio v3.12: los KPI también
             col.addWidget(caja_k)
             self.kpi = {}
-            for clave, etiqueta, color in (("logs", "Logs en el radar", None), ("folios", "Folios", None),
-                                           ("rech", "Rechazados", "bad"), ("abiertos", "Módulos abiertos", "accent"),
-                                           ("hoteles", "Hoteles configurados", None), ("venc", "Resoluciones por vencer", "warn")):
+            # cambio v3.13: primero lo que importa (pendientes, rechazos de hoy, por vencer), cada uno abre su lista;
+            # «Módulos abiertos» se quitó
+            for clave, etiqueta, color in (("pend", "Pendientes", "warn"), ("rech_hoy", "Rechazos de hoy", "bad"),
+                                           ("venc", "Por vencer", "warn"),
+                                           ("folios", "Folios en el radar", None), ("logs", "Logs en el radar", None),
+                                           ("hoteles", "Hoteles configurados", None)):
                 k = Kpi(etiqueta, color)
                 self.kpi[clave] = k
                 kp.addWidget(k)
+            self.kpi["pend"].al_clic(lambda: self.abrir_informe_hoy() if RH else None,
+                                     "Abre el informe de la última revisión de Pendientes (o revisa hoy, solo lectura)")
+            self.kpi["rech_hoy"].al_clic(lambda: self.radar_tabla.setFocus() or self.radar_tabla.scrollToTop(),
+                                         "Los rechazos están en el radar de abajo, por hotel y día")
+            self.kpi["venc"].al_clic(lambda: self.ver(2), "Firma .p12, rangos y resoluciones por vencer o vencidos.\n"
+                                     "Clic: abre Hoteles (la firma sale en el informe de Pendientes)")
             col.addWidget(QLabel("Radar de rechazos por hotel y día", objectName="seccion"))
             self.radar_tabla = tabla_nueva(["Hotel", "Día", "Folios", "Aceptados", "Rechazados", "vs día anterior", "Motivo principal", "Logs"],
                                            (110, 100, 70, 90, 100, 120, 330))
@@ -3697,22 +3840,47 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
             v = [v] if isinstance(v, str) else list(v or [])
             return [x for x in v if x and os.path.exists(x)]
 
+        def _horas_recientes(self):                                    # nuevo v3.13: cuándo se revisó cada reciente
+            try:
+                return dict(json.loads(str(self.cfg.value("recientes_hora", "") or "{}")))
+            except (ValueError, TypeError):
+                return {}
+
         def pintar_recientes(self):
+            # cambio v3.13: 3 recientes con el número o folio y la hora (no el nombre largo del archivo) + «ver más»
             self._limpiar(self.recientes_fila)
             rec = self.recientes()
             if not rec:
                 return
+            horas = self._horas_recientes()
             self.recientes_fila.addWidget(QLabel("Recientes", objectName="clave"))
-            for ruta in rec[:7]:
-                b = QPushButton(os.path.basename(ruta.rstrip("\\/"))[:34] or ruta, objectName="reciente")
-                b.setToolTip(ruta)
+            for ruta in rec[:3]:
+                b = QPushButton(etiqueta_reciente(ruta, horas.get(ruta)), objectName="reciente")
+                b.setToolTip(os.path.basename(ruta.rstrip("\\/")))
                 b.setCursor(Qt.CursorShape.PointingHandCursor)
                 b.clicked.connect(lambda _=False, r=ruta: self.revisar(r))
                 self.recientes_fila.addWidget(b)
+            if len(rec) > 3:
+                b = QPushButton("ver más (%d)" % (len(rec) - 3), objectName="plano")
+                b.setCursor(Qt.CursorShape.PointingHandCursor)
+                b.clicked.connect(lambda _=False, b=b: self._menu_recientes(b))
+                self.recientes_fila.addWidget(b)
+
+        def _menu_recientes(self, boton):
+            m = QMenu(self)
+            horas = self._horas_recientes()
+            for ruta in self.recientes()[3:]:
+                a = QAction("%s   ·   %s" % (etiqueta_reciente(ruta, horas.get(ruta)), os.path.basename(ruta.rstrip("\\/"))), m)
+                a.triggered.connect(lambda _=False, r=ruta: self.revisar(r))
+                m.addAction(a)
+            m.exec(boton.mapToGlobal(QPoint(0, boton.height() + 4)))
 
         def recordar(self, ruta):
             rec = [ruta] + [x for x in self.recientes() if x != ruta]
             self.cfg.setValue("recientes", rec[:12])
+            horas = self._horas_recientes()                            # nuevo v3.13
+            horas[ruta] = datetime.now().strftime("%Y-%m-%d %H:%M")
+            self.cfg.setValue("recientes_hora", json.dumps({k: v for k, v in horas.items() if k in rec[:12]}))
             self.pintar_recientes()
 
         def elegir_para_bandeja(self):
@@ -3908,10 +4076,12 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
             if self.hilo and self.hilo.isRunning():
                 return self.decir("Ya hay una búsqueda en curso…")
             self.buscar.setText(aguja)
+            self._bit_pend = dict(aguja=aguja, faltan={"buscar", "estado"} if ED else {"buscar"}, partes={})   # nuevo v3.13
             self.estado_documento(aguja)                               # nuevo v3.11 (03/12): estado en la plataforma
             archivos = archivos_para_buscar([self.carpeta], self.recientes())
             archivos = list(OrderedDict.fromkeys(archivos + archivos_simphony()))   # nuevo 3.10.1: no autorizados Simphony
             if not archivos:
+                self._bit_parte(aguja, "buscar", "%s → sin logs ni tramas locales" % aguja)
                 if ED:                                                 # cambio v3.11: igual se ve el estado de la BD
                     self.ver(0)
                     self.res_titulo.setText("«%s»: no hay logs ni tramas locales; abajo, el estado en la BD" % aguja)
@@ -3940,12 +4110,24 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
             self.res_estado.setStyleSheet("")
             self.res_estado.setVisible(True)
             h = HiloEstado(texto)
-            h.listo.connect(lambda r, a=aviso: self._estado_listo(r, a))
+            h.listo.connect(lambda r, a=aviso, t=texto: self._estado_listo(r, a, t))
             vivos = getattr(self, "_hilos_estado", [])            # se guardan hasta que terminan (sin deleteLater:
             self._hilos_estado = [x for x in vivos if x.isRunning()] + [h]   # el objeto Qt borrado tumbaba la 2.ª búsqueda)
             h.start()
 
-        def _estado_listo(self, r, aviso=False):
+        def _bit_parte(self, aguja, clave, texto):
+            """Nuevo v3.13: una búsqueda deja UNA línea en la bitácora (archivos + estado), no dos."""
+            p = getattr(self, "_bit_pend", None)
+            if not p or p["aguja"] != aguja or clave not in p["faltan"]:
+                return anotar(self.carpeta, clave, texto)             # estado de una trama pegada, u otra búsqueda
+            p["faltan"].discard(clave)
+            p["partes"][clave] = texto
+            if not p["faltan"]:
+                self._bit_pend = None
+                partes = [p["partes"].get("buscar"), p["partes"].get("estado") and "Estado: " + p["partes"]["estado"]]
+                anotar(self.carpeta, "buscar", " · ".join(x for x in partes if x)[:300])
+
+        def _estado_listo(self, r, aviso=False, texto=""):
             import avisos_ui as AV
             AV.aplicar(self.res_estado, r.get("veredicto", ""), r.get("tono") or "")
             lineas = r.get("lineas") or []
@@ -3959,7 +4141,7 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
                 t.setSortingEnabled(False)
             if aviso and r.get("veredicto"):                           # trama pegada: también abajo, que se vea
                 self.aviso.mostrar(r["veredicto"], r.get("tono") or "warn", 12000)
-            anotar(self.carpeta, "estado", r.get("veredicto", "")[:200])
+            self._bit_parte(texto, "estado", r.get("veredicto", "")[:200])   # cambio v3.13: se junta con la búsqueda
 
         def mostrar_busqueda(self, aguja, res, n):
             self.l_busqueda.setText("")
@@ -3976,7 +4158,7 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
                              "corrección. Nada se envía sin tu OK; después mira solo si quedó autorizado." % aguja)
                 b.clicked.connect(lambda _=False, m=m, a=aguja: self.abrir(m, False, [a]))
                 self.res_acciones.addWidget(b)
-            anotar(self.carpeta, "buscar", "%s → %d coincidencia%s" % (aguja, len(res), "" if len(res) == 1 else "s"))
+            self._bit_parte(aguja, "buscar", "%s → %d coincidencia%s" % (aguja, len(res), "" if len(res) == 1 else "s"))
             # cambio v3.12: sin aviso flotante (repetía el título y tapaba la tabla)
 
         # ── centro de control ────────────────────────────────────────────
@@ -4008,12 +4190,23 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
             rech = sum(f["rech"] for f in filas)
             self.kpi["logs"].poner(len(logs), "" if F else "falta flip_rx.py")
             self.kpi["folios"].poner(folios)
-            self.kpi["rech"].poner(rech, "%d%%" % round(100.0 * rech / folios) if folios else "", "bad" if rech else "ok")
-            self.kpi["abiertos"].poner(sum(len(v) for v in self.procesos.values()))
+            hoy_txt = (date.today().strftime("%Y-%m-%d"), date.today().strftime("%d/%m/%Y"))   # cambio v3.13: KPI de hoy
+            rech_hoy = sum(_entero(f["rech"]) for f in filas if str(f["dia"])[:10] in hoy_txt)
+            self.kpi["rech_hoy"].poner(rech_hoy, "",
+                                       "bad" if rech_hoy else "ok")
+            r = getattr(self, "hoy", None) or {}
+            if r.get("total") is None:
+                self.kpi["pend"].poner("–", "sin revisión" if not r else "", "muted")
+            else:
+                self.kpi["pend"].poner(r["total"], "" if r.get("hoy") else "de otro día",
+                                       "warn" if r["total"] else "ok")
             hot, _ = hoteles_config(F, self.ruta_flip())
             self.kpi["hoteles"].poner(len({h["hotel"] for h in hot}))
             venc = sum(1 for h in hot if h["tono"] in ("warn", "bad") and h["dias"] is not None)
-            self.kpi["venc"].poner(venc, "", "bad" if any(h["tono"] == "bad" for h in hot) else "warn" if venc else "ok")
+            avisos = r.get("avisos") or 0                              # firma .p12 y rangos de la última revisión
+            self.kpi["venc"].poner(venc + avisos, "%d urgente%s" % (len(r.get("urgentes") or []), "" if len(r.get("urgentes") or []) == 1 else "s")
+                                   if r.get("urgentes") else "",
+                                   "bad" if r.get("urgentes") or any(h["tono"] == "bad" for h in hot) else "warn" if venc + avisos else "ok")
             poner_filas(self.radar_tabla, [[f["hotel"], f["dia"], f["folios"], f["ok"], f["rech"], f["tendencia"], f["motivo"], f["logs"]] for f in filas],
                         col_pastilla=4, tono_de=lambda f: "bad" if f[4] else "ok", mono=(1, 2, 3))
             self.l_control_sub.setText("%s · %d logs en el radar%s" % (
@@ -4027,7 +4220,7 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
             self.ctl_bitacora.clear()
             for e in leer_bitacora(self.carpeta, 200):
                 if e.get("t", "").startswith(date.today().strftime("%Y-%m-%d")):
-                    self.ctl_bitacora.addItem("%s  %s · %s" % (e["t"][11:16], e.get("accion", ""), e.get("detalle", "")))
+                    self.ctl_bitacora.addItem("%s  %s · %s" % (e["t"][11:16], e.get("accion", ""), sin_rutas(e.get("detalle", ""))))
             if not self.ctl_bitacora.count():
                 self.ctl_bitacora.addItem("Nada todavía hoy.")
 
@@ -4108,10 +4301,11 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
             aguja = self.bit_filtro.text().strip().lower()
             if aguja:
                 entradas = [e for e in entradas if aguja in (e.get("accion", "") + " " + e.get("detalle", "")).lower()]
-            poner_filas(self.bit_tabla, [[e.get("t", ""), e.get("accion", ""), e.get("detalle", "")] for e in entradas],
+            poner_filas(self.bit_tabla, [[e.get("t", ""), e.get("accion", ""), sin_rutas(e.get("detalle", ""))] for e in entradas],
                         col_pastilla=1, tono_de=lambda f: {"error": "bad", "abrir": "accent", "lote": "ok", "buscar": "ok"}.get(f[1], "warn"), mono=(0,))
             hoy = sum(1 for e in entradas if e.get("t", "").startswith(date.today().strftime("%Y-%m-%d")))
-            self.bit_sub.setText("%d entradas · %d hoy · %s" % (len(entradas), hoy, ruta_bitacora(self.carpeta)))
+            self.bit_sub.setText("%d entradas · %d hoy · %s" % (len(entradas), hoy,      # cambio v3.13: sin la ruta completa
+                                                                 os.path.basename(ruta_bitacora(self.carpeta))))
 
         # ── paleta ───────────────────────────────────────────────────────
         def comandos(self):
@@ -4177,7 +4371,7 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
                 self.cfg.setValue("escala", escala)
             QApplication.instance().setStyleSheet(hoja_estilo())
             if ST:                                       # nuevo: mayusculas y halo solo con Midnight Gold
-                ST.pulir(self, brillo=es_midnight(T) and self.fondo.animar, tema=T, mayus=es_midnight(T))
+                ST.pulir(self, brillo=es_midnight(T) and self.fondo.animar, tema=T, mayus=False)   # cambio v3.13: títulos sin mayúsculas forzadas
             self._texto_anim()
             self.insp_titulo.setStyleSheet("color: %s" % T.get((self.ultimo_resumen or {}).get("color", "ink"), T["ink"]))
             self.fondo.update()
@@ -4397,7 +4591,7 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
                   else str(cfg.value("animar", True)).lower() in ("true", "1"))
     v = Ventana(carpeta, animar)
     if ST:                                               # nuevo: mayusculas y halo solo con Midnight Gold
-        ST.pulir(v, brillo=es_midnight(T) and animar, tema=T, mayus=es_midnight(T))
+        ST.pulir(v, brillo=es_midnight(T) and animar, tema=T, mayus=False)   # cambio v3.13: títulos sin mayúsculas forzadas
     app.setWindowIcon(icono_app())
     v.showMaximized()                                    # siempre lo mas grande posible (se ve la barra de tareas)
     v.destroyed.connect(lambda *_: app.quit())
