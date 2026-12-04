@@ -43,7 +43,7 @@ from datetime import datetime
 
 import satcom_core as SC                                   # nuevo v1.12.1: núcleo común (ofuscación)
 
-VERSION = "1.12.5"                                         # cambio 1.12.5 (03/12/2026): búsqueda en carpetas más flexible (prefijo pegado o solo el número, columna «como», dentro del XML). 1.12.4: «PowerShell para el CAPS» busca dentro de los XML de NoAuthorized* la lista del cliente (solo lectura). 1.12.3 (03/12/2026, lab): CodigoEmisor 0 ya no bloquea en falso, aviso de respuesta vacía del Api y de fila en estado 6 tras el envío real. 1.12.2: decide con el mensaje y la regla por pais (brujula: CR consecutivo usado, rechazos de contenido, ya en el ente), estados sin confirmar no se tocan, aviso de reintentos en bucle y de cheque repetido, reserva real con confirmacion, hora del pais. 1.12.1: ofuscación desde satcom_core. 1.12: ClaveTecnica/Pin de Colombia antes de enviar; v1.11: config arriba
+VERSION = "1.13"  # cambio 1.13 (03/12/2026, MARINA): TF_ESTADO 0 no es autorizado, manda TF_ESTADO_COMPROBANTE; numero flexible en la BD (5217, 001-00002-01-..., consecutivo de 20, clave de 50). Antes: cambio 1.12.5 (03/12/2026): búsqueda en carpetas más flexible (prefijo pegado o solo el número, columna «como», dentro del XML). 1.12.4: «PowerShell para el CAPS» busca dentro de los XML de NoAuthorized* la lista del cliente (solo lectura). 1.12.3 (03/12/2026, lab): CodigoEmisor 0 ya no bloquea en falso, aviso de respuesta vacía del Api y de fila en estado 6 tras el envío real. 1.12.2: decide con el mensaje y la regla por pais (brujula: CR consecutivo usado, rechazos de contenido, ya en el ente), estados sin confirmar no se tocan, aviso de reintentos en bucle y de cheque repetido, reserva real con confirmacion, hora del pais. 1.12.1: ofuscación desde satcom_core. 1.12: ClaveTecnica/Pin de Colombia antes de enviar; v1.11: config arriba
 
 RUTA_APPSETTINGS = r"C:\MySatcom\Satcom.Api.Integracion\appsettings.json"
 PAISES = ("cr", "col", "ec", "pa", "pe", "hn", "py", "BOV2")
@@ -671,6 +671,22 @@ def _decidir_base(fila, pais="cr"):
     num_trama = num_trama.group(1) if num_trama else ""
     con_numero = bool(re.search(r"[1-9]", num_trama or numero))
     if estado == "0":
+        # nuevo v1.13 (MARINA 03/12): TF_ESTADO 0 = el Api lo envio, NO que este autorizado; manda TF_ESTADO_COMPROBANTE
+        ec = str(fila.get("estado_comprobante") or "").strip()
+        pais0 = pais_del_documento(trama) or ISO_PAIS.get(codigo_pais(pais), "")
+        donde = "verlo en el portal mySatcom%s" % (" (clave %s)" % fila.get("clave") if fila.get("clave") else "")
+        if re.search(r"(?i)rechaz", ec):
+            if pais0 == "CR":
+                return {"camino": REPROCESAR, "motivo": "TF_ESTADO 0 pero Hacienda lo rechazo (%s): nunca con el mismo numero, "
+                        "reemitir con consecutivo nuevo (Reemision CR); motivo: %s" % (ec, donde), "mantener": False}
+            return {"camino": REPROCESAR, "motivo": "TF_ESTADO 0 pero %s: corregir primero (motivo: %s) y reprocesar %s" % (
+                ec, donde, "con su mismo numero" if pais0 == "EC" else "con consecutivo nuevo"), "mantener": pais0 == "EC"}
+        if re.search(r"(?i)^error", ec):
+            return {"camino": NADA, "motivo": "TF_ESTADO 0 pero '%s': confirmar en el portal (%s); si nunca llego al ente va "
+                    "con el mismo numero (Reenvio avanzado)" % (ec, donde), "mantener": False}
+        if re.search(r"(?i)en proceso", ec):
+            return {"camino": NADA, "motivo": "TF_ESTADO 0 pero sigue '%s': consultar en el portal antes de hacer nada "
+                    "(%s); puede estar autorizado" % (ec, donde), "mantener": False}
         return {"camino": NADA, "motivo": "Estado 0: ya autorizado, no se reenvia (duplicaria)", "mantener": False}
     if estado not in ("1", "-1", "6", ""):            # nuevo v1.12.2: estado sin significado confirmado -> no se toca
         return {"camino": NADA, "motivo": "Estado %s sin significado confirmado (solo 1 error, -1 pendiente y 6 ingresado se "
@@ -815,11 +831,14 @@ def leer_filas(cn, entrada):
            " TF_FECHA_RESPUESTA, TF_ESTABLECIMIENTO, TF_PUNTO, TF_TIPO_DOCUMENTO, TF_NUMERO_REPROCESOS,"
            " CAST(TF_PAYLOAD_RESPONSE AS nvarchar(max)) FROM dbo.TRANSACCION_FE WITH (NOLOCK) WHERE ")
     cur = cn.cursor()
+    como = ""
     if v.upper().startswith("TF:"):
         cur.execute(sel + "TF_NUM = ?", (int(v[3:]),))
     else:
         cur.execute(sel + "TF_CHECK_NUM = ? OR TF_NUMERO_DOCUMENTO = ? OR TF_GUID = ? ORDER BY TF_NUM DESC", (v, v, v))
     filas = cur.fetchall()
+    if not filas and not v.upper().startswith("TF:"):          # nuevo v1.13: numero con o sin ceros, guiones, tipo o clave
+        filas, como = _buscar_flexible(cur, sel, v)
     cn.rollback()
     if not filas:
         return None
@@ -828,7 +847,51 @@ def leer_filas(cn, entrada):
             "trama": (r[6] or "").strip(), "payload": (r[7] or "").strip(), "id_respuesta": (r[8] or "").strip(),
             "clave": (r[9] or "").strip(), "fecha_respuesta": r[10], "establecimiento": (r[11] or "").strip(),
             "punto": (r[12] or "").strip(), "tipo": (r[13] or "").strip(), "reprocesos": r[14],
-            "rechazo": motivo_de_respuesta(r[15]), "otras": [x[0] for x in filas[1:]]}
+            "rechazo": motivo_de_respuesta(r[15]), "otras": [x[0] for x in filas[1:]], "como": como}
+
+
+def partes_numero(v):
+    """nuevo v1.13 (MARINA 03/12): como escribir un numero de Simphony de cualquier forma. Devuelve dict con 'clave'
+    (50 digitos), o 'est','pto','tipo','num' (consecutivo de 20 o 001-00002-01-0000005217), o 'est','pto','num'
+    (001-00002-0000005217, como TF_NUMERO_DOCUMENTO), o solo 'num' (5217, 0000005217, FE5217). num sin ceros a la izquierda."""
+    s = str(v or "").strip()
+    d = re.sub(r"\D", "", s)
+    if re.fullmatch(r"\d{50}", s):
+        return {"clave": s}
+    m = re.fullmatch(r"(\d{3})-?(\d{5})-?(\d{2})-?(\d{10})", s)
+    if m:
+        return {"est": m.group(1), "pto": m.group(2), "tipo": m.group(3), "num": m.group(4).lstrip("0") or "0"}
+    m = re.fullmatch(r"(\d{3})-(\d{5})-(\d+)", s)
+    if m:
+        return {"est": m.group(1), "pto": m.group(2), "num": m.group(3).lstrip("0") or "0"}
+    if d and re.fullmatch(r"[A-Za-z]{0,4}-?\d+", s):
+        return {"num": d.lstrip("0") or "0"}
+    return {}
+
+
+def _ultimo_numero(numero):
+    m = re.search(r"(\d+)\D*$", str(numero or ""))
+    return (m.group(1).lstrip("0") or "0") if m else ""
+
+
+def _buscar_flexible(cur, sel, v):
+    """nuevo v1.13: segunda vuelta de leer_filas cuando la busqueda exacta no da nada. Devuelve (filas, como)."""
+    p = partes_numero(v)
+    if not p or (p.get("num") and len(p["num"]) < 3 and "est" not in p):
+        return [], ""
+    sel50 = sel.replace("TOP (5)", "TOP (50)")
+    if "clave" in p:
+        cur.execute(sel + "TF_CLAVE_ACCESO = ? ORDER BY TF_NUM DESC", (p["clave"],))
+        return cur.fetchall(), "por la clave (TF_CLAVE_ACCESO)"
+    cur.execute(sel50 + "TF_NUMERO_DOCUMENTO LIKE ? ORDER BY TF_NUM DESC", ("%" + p["num"],))
+    filas = [r for r in cur.fetchall() if _ultimo_numero(r[3]) == p["num"]]
+    if "est" in p:
+        filas = [r for r in filas if str(r[11] or "").strip().lstrip("0") == p["est"].lstrip("0")
+                 and str(r[12] or "").strip().lstrip("0") == p["pto"].lstrip("0")] or [
+            r for r in filas if str(r[3] or "").startswith("%s-%s-" % (p["est"], p["pto"]))]
+    if p.get("tipo"):
+        filas = [r for r in filas if str(r[13] or "").strip() in ("", p["tipo"])]   # mismo numero, otro tipo = otro documento
+    return filas, ("numero %s parecido (%s)" % (filas[0][3], v)) if filas else ""
 
 
 def motivo_de_respuesta(texto):
@@ -937,6 +1000,12 @@ def diagnosticar(cn, entradas, pais="cr", nuevo_numero=False, fecha_hoy=False):
         if fila and fila.get("otras"):                  # nuevo v1.12.2: cheques reciclados / numero repetido
             d["motivo"] += "; OJO: '%s' tambien coincide con TF_NUM %s: si no es el %s, escribe TF:n" % (
                 e, ", ".join(map(str, fila["otras"])), fila["tf_num"])
+        if fila and fila.get("como"):                   # nuevo v1.13
+            d["motivo"] += "; encontrado por %s: confirma que es el documento" % fila["como"]
+        if fila and re.search(r"(?i)rechaz|^error", str(fila.get("estado_comprobante") or "").strip()) \
+                and not (fila.get("mensaje") or fila.get("rechazo")) and "portal" not in d["motivo"]:
+            d["motivo"] += "; el motivo no esta en fiscalDB: verlo en el portal mySatcom%s" % (   # nuevo v1.13
+                " (clave %s)" % fila["clave"] if fila.get("clave") else "")
         res.append({"entrada": e, "fila": fila, "tf_num": fila["tf_num"] if fila else "", "cheque": fila["cheque"] if fila else e,
                     "estado": fila["estado"] if fila else "", "numero": fila["numero"] if fila else "",
                     **identificadores(cn, fila), **d})

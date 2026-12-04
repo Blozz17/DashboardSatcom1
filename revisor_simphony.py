@@ -38,7 +38,7 @@ from datetime import datetime
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-VERSION = "1.0.1"                                        # cambio: CSV en carpeta nueva; abre aunque lo lancen desde otra carpeta
+VERSION = "1.1"  # cambio 1.1 (03/12/2026): ve rechazos con TF_ESTADO 0 por TF_ESTADO_COMPROBANTE. Antes: cambio: CSV en carpeta nueva; abre aunque lo lancen desde otra carpeta
 
 DOCUMENTS = r"C:\Micros\Harmonized\Documents"
 RESOURCES = (r"C:\mySatcom\Satcom.POS.API\Resources", r"C:\SATCOM\Satcom.POS.API\Resources")
@@ -327,14 +327,21 @@ def captura(res):
         return "\n".join(lineas)
 
 
+# nuevo 1.1 (MARINA 03/12/2026): TF_ESTADO 0 solo dice que el Api lo envio; el resultado del ente va en
+# TF_ESTADO_COMPROBANTE (Rechazado, Error..., En proceso del Autorizador que no se movio en 6 h)
+NO_AUTORIZADO_SQL = ("TF_ESTADO_COMPROBANTE LIKE '%rechaz%' OR TF_ESTADO_COMPROBANTE LIKE 'Error%' OR "
+                     "(TF_ESTADO_COMPROBANTE LIKE 'En proceso%' AND TF_FECHA_RECEPCION < DATEADD(HOUR, -6, GETDATE()))")
+
+
 def sql_fiscaldb(cheques=(), dias=2):
     """T-SQL de solo lectura sobre fiscalDB.TRANSACCION_FE: los cheques pedidos y los pendientes o con error."""
     nums = [re.sub(r"\D", "", str(c)) for c in cheques if re.sub(r"\D", "", str(c))]
     filtro = ("TF_CHECK_NUM IN (%s)" % ", ".join("'%s'" % n for n in nums)) if nums else \
-        "TF_ESTADO <> 0 AND TF_FECHA_RECEPCION >= DATEADD(DAY, -%d, GETDATE())" % int(dias)
+        "(TF_ESTADO <> 0 OR %s) AND TF_FECHA_RECEPCION >= DATEADD(DAY, -%d, GETDATE())" % (NO_AUTORIZADO_SQL, int(dias))
     return "\n".join([
         "-- Revisor de Simphony: solo lectura. Columnas según el manual (SARA); si alguna no existe, quitarla.",
         "-- TF_ESTADO: 0 enviado OK, 1 error, -1 pendiente (el Monitor FiscalXMLSender / EnvioTramas lo reintenta)",
+        "-- OJO: 0 NO es autorizado: mirar TF_ESTADO_COMPROBANTE (Rechazado/Error: el motivo esta en el portal mySatcom)",
         "USE fiscalDB;",
         "SELECT TOP 200 TF_NUM, TF_GUID, TF_CHECK_NUM, TF_TIPO_DOCUMENTO, TF_NUMERO_DOCUMENTO, TF_ESTADO,",
         "       TF_AUTORIZADO, TF_ESTADO_COMPROBANTE, TF_NUMERO_REPROCESOS, TF_FECHA_RECEPCION, TF_FECHA_ENVIO,",

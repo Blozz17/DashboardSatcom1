@@ -28,7 +28,7 @@ import re
 import sys
 import unicodedata
 
-VERSION = "1.2.4"                                          # cambio: LEN sobre columnas xml (error 8116) y busqueda por TF_NUM
+VERSION = "1.2.5"  # cambio 1.2.5 (03/12/2026): SQL 1b con los TF_ESTADO 0 rechazados/error (no se envian). Antes: cambio: LEN sobre columnas xml (error 8116) y busqueda por TF_NUM
 
 RUTA_SENDER = "api/integraciones/Comprobante/ProcesarArchivoSender"
 RUTA_PENDIENTES = "api/Harmony/ProcesarComprobantesPendientes"          # nuevo v1.1: reproceso nativo de Api Integraciones
@@ -122,6 +122,13 @@ def armar_kit(k):
              "       LEN(CAST(TF_TRAMA_SAT AS nvarchar(max))) AS largo_trama",
              "FROM %s WITH (NOLOCK)" % tabla,
              "WHERE %s" % donde,
+             "ORDER BY TF_NUM DESC;",
+             "",                                        # nuevo 1.2.5 (MARINA 03/12): TF_ESTADO 0 no es autorizado
+             "-- 1b. TF_ESTADO 0 NO es autorizado: los rechazados/errores del ente quedan en 0 con TF_ESTADO_COMPROBANTE.",
+             "--     Este kit NO los envia (el servicio no los toma). Motivo en el portal; CR rechazado = consecutivo nuevo.",
+             "SELECT TOP (%d) %s, TF_ESTADO_COMPROBANTE, TF_CLAVE_ACCESO" % (top, cols),
+             "FROM %s WITH (NOLOCK)" % tabla,
+             "WHERE TF_ESTADO = 0 AND (TF_ESTADO_COMPROBANTE LIKE '%rechaz%' OR TF_ESTADO_COMPROBANTE LIKE 'Error%')",
              "ORDER BY TF_NUM DESC;"]
 
     ps = ["Write-Host 'Teclado: {}[]|$@\\<>~' -ForegroundColor Cyan"]
