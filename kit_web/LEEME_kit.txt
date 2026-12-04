@@ -1,4 +1,4 @@
-SATCOM KIT (prototipo 0.1, 03/12/2026) - para trabajar en el servidor del cliente sin instalar nada
+SATCOM KIT (0.2, 03/12/2026) - para trabajar en el servidor del cliente sin instalar nada
 ================================================================================================
 
 QUE ES
@@ -23,6 +23,11 @@ QUE TRAE
                                 resultado con "Copy with Headers" y lo pegas: la pagina dice que hacer.
                                 Errores de FLIP, buscar folio (con trama), Simphony, secuenciales,
                                 firma por vencer y peso de las bases (tope de SQL Express).
+  - Carpetas (Simphony)         (0.2) Eliges la carpeta NoAuthorizedPayloads / NoAuthorizedRequerimientosSAT
+                                (o sueltas la carpeta) y pegas la lista del cliente (cheques o facturas):
+                                lee DENTRO de cada XML (como la vista previa) y dice cuales aparecieron y
+                                cuales no. Sin PowerShell. Si Edge pregunta "Cargar N archivos?", no se
+                                sube nada: la pagina es local. Copiar tabla / Bajar CSV.
 
 ACTUALIZARLO (cuando cambia una regla)
   python kit_web\armar_kit.py

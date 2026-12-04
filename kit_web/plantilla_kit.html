@@ -32,8 +32,9 @@ textarea:focus, input:focus, select:focus { outline:none; border-color:var(--acc
 .fila { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin:10px 0; }
 .fila > * { flex:0 0 auto; width:auto; }
 .fila label { color:var(--muted); font-size:12px; }
-button.b { background:var(--surface2); color:var(--ink); border:1px solid var(--line2); border-radius:8px; padding:8px 14px; cursor:pointer; font:inherit; }
-button.b:hover { border-color:var(--accent); }
+button.b, label.b { background:var(--surface2); color:var(--ink); border:1px solid var(--line2); border-radius:8px; padding:8px 14px; cursor:pointer; font:inherit; }
+button.b:hover, label.b:hover { border-color:var(--accent); }
+.fila label.b { color:var(--ink); font-size:14px; }
 button.principal { background:var(--cta); color:#fff; border:0; border-radius:8px; padding:9px 16px; cursor:pointer; font:600 14px var(--texto); }
 button.principal:hover { background:var(--cta2); }
 .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
@@ -86,6 +87,7 @@ footer a { color:var(--accent2); cursor:pointer; }
     <button data-p="trama">Trama</button>
     <button data-p="config">mySatcom.config</button>
     <button data-p="sql">Consultas (SSMS)</button>
+    <button data-p="carpetas">Carpetas (Simphony)</button>
   </nav>
 </header>
 
@@ -148,6 +150,28 @@ footer a { color:var(--accent2); cursor:pointer; }
     </div>
   </div>
   <div id="r_salida"></div>
+</section>
+
+<!-- ================================================================== Carpetas (nuevo kit 0.2) -->
+<section id="p_carpetas">
+  <div class="card">
+    <p class="eyebrow">1. Lo que reporta el cliente: cheques o facturas (completas o sus últimos dígitos)</p>
+    <textarea id="n_lista" style="min-height:80px" placeholder="11785, 11790&#10;FE100006&#10;0000000007"></textarea>
+    <p class="eyebrow" style="margin-top:14px">2. Elige la carpeta (NoAuthorizedPayloads, NoAuthorizedRequerimientosSAT…) o suelta aquí la carpeta o los XML</p>
+    <div class="fila" id="n_zona" style="border:1px dashed var(--line2); border-radius:10px; padding:12px">
+      <label class="b" style="cursor:pointer">Elegir carpeta…<input type="file" id="n_carpeta" webkitdirectory multiple style="display:none"></label>
+      <label class="b" style="cursor:pointer">Elegir archivos…<input type="file" id="n_archivos" multiple accept=".xml,.txt" style="display:none"></label>
+      <label>Desde <input type="date" id="n_desde" style="width:150px"></label>
+      <label>Hasta <input type="date" id="n_hasta" style="width:150px"></label>
+      <span id="n_estado" class="ayuda">Puedes sumar varias carpetas: se van agregando.</span>
+      <button class="b" id="n_limpiar">Quitar archivos</button>
+      <button class="principal" id="n_ir">Buscar</button>
+    </div>
+    <p class="ayuda">Se lee dentro de cada XML (lo mismo que la vista previa del Explorador): cheque, documento, fecha y total.
+      Todo queda en este navegador. Si Edge pregunta «¿Cargar N archivos en este sitio?», no se sube nada: la página es un archivo local.
+      Solo hace falta poder abrir la carpeta en el Explorador.</p>
+  </div>
+  <div id="n_salida"></div>
 </section>
 </main>
 
@@ -585,6 +609,155 @@ function correrResultado() {
   document.querySelectorAll("[data-trama]").forEach(b => b.onclick = () => { $("t_texto").value = filas[+b.dataset.trama].trama; ir("trama"); correrTrama(); });
 }
 
+// ====================================================================== carpetas de Simphony (nuevo kit 0.2)
+// Pedido de Julian (03/12): en los Marriott no dejan correr PowerShell. Lo mismo que el «PowerShell para el CAPS» del
+// Reprocesador Simphony 1.12.4, pero leyendo los XML en el navegador: NoAuthorizedPayloads / NoAuthorizedRequerimientosSAT.
+function leerDocSimphony(nombre, t) {
+  t = String(t || "");
+  const g = re => { const m = re.exec(t); return m ? m[1].trim() : ""; };
+  const r = { tipo: "Otro", cheque: "", num: "", documento: "", fecha: "", total: "", archivo: nombre,
+              clave: String(nombre).replace(/\.[^.]*$/, "").replace(/^[^_]*_/, "") };
+  if (/<OraPayloadEntity/.test(t)) {
+    r.tipo = "Payload";
+    r.cheque = g(/CheckNum="(\d+)"/) || g(/field="CheckNumber" type="Value" value="([^"]*)"/);
+    r.fecha = g(/field="CurrentDateTime" type="Value" value="([^"]*)"/);
+    r.total = g(/field="CheckTotalDue" type="Value" value="([^"]*)"/);
+  } else if (/<Requerimiento/.test(t)) {
+    r.tipo = "Requerimiento";
+    r.cheque = g(/<Descripcion>\s*CHECK\s*NUM(?:BER)?\s*<\/Descripcion>\s*<Valor>([^<]*)/i);
+    r.num = g(/<NumeroDocumento>([^<]*)/);
+    r.documento = [g(/<Establecimiento>([^<]*)/), g(/<Punto>([^<]*)/), r.num].filter(x => x).join("-");
+    r.fecha = g(/<FechaEmision>([^<]*)/);
+    r.total = g(/<TotalComprobante>([^<]*)/) || g(/<ImporteTotal>([^<]*)/) || g(/<TotalConImpuestos>([^<]*)/);
+  }
+  return r;
+}
+function unirPares(filas) {                         // el payload y su requerimiento comparten el nombre del archivo
+  const req = new Map(filas.filter(r => r.tipo === "Requerimiento" && r.num).map(r => [r.clave, r]));
+  for (const r of filas) if (r.tipo === "Payload" && req.has(r.clave)) { r.num = req.get(r.clave).num; r.documento = req.get(r.clave).documento; }
+  return filas;
+}
+function listaCliente(texto) {
+  return [...new Set(String(texto || "").split(/[\s,;|]+/).map(x => x.replace(/[^\w\-.]/g, "")).filter(x => x))];
+}
+function comoCoincide(r, b) {                       // mismas reglas que reprocesador_simphony.coincide y el PowerShell
+  const norm = s => String(s || "").replace(/[\W_]/g, "").toUpperCase();
+  const bn = norm(b), dn = norm(r.num);
+  const bd = String(b).replace(/\D/g, "").replace(/^0+/, ""), dd = String(r.num || "").replace(/\D/g, "").replace(/^0+/, "");
+  if (r.cheque && r.cheque === b) return "cheque";
+  if (dn && bn && dn.includes(bn) && (bn.length >= 6 || dn === bn || /\D/.test(bn))) return "factura";
+  if (/^\d{3,}$/.test(bn) && dd && bd && dd.endsWith(bd)) return "ultimos digitos";
+  if (bn.length >= 4 && norm(r.archivo).includes(bn)) return "nombre del archivo";
+  if ((r.enTexto || []).includes(b)) return "dentro del XML";
+  return "";
+}
+function cruzarLista(filas, lista) {
+  const orden = { "cheque": 1, "factura": 2, "ultimos digitos": 3, "nombre del archivo": 4, "dentro del XML": 5 };
+  const hall = [];
+  for (const b of lista) for (const r of filas) { const c = comoCoincide(r, b); if (c) hall.push(Object.assign({ buscado: b, como: c }, r)); }
+  hall.sort((x, y) => lista.indexOf(x.buscado) - lista.indexOf(y.buscado) || orden[x.como] - orden[y.como] || x.tipo.localeCompare(y.tipo));
+  const ok = new Set(hall.map(h => h.buscado));
+  return { hall, falta: lista.filter(b => !ok.has(b)) };
+}
+
+let nArchivos = [], nUltimo = null;
+function sumarArchivos(lista) {
+  const vistos = new Set(nArchivos.map(f => (f.ruta || f.name) + "|" + f.size + "|" + f.lastModified));
+  for (const f of lista) {
+    if (!/\.(xml|txt)$/i.test(f.name)) continue;
+    const k = (f.ruta || f.webkitRelativePath || f.name) + "|" + f.size + "|" + f.lastModified;
+    if (!vistos.has(k)) { vistos.add(k); nArchivos.push(f); }
+  }
+  const carpetas = new Set(nArchivos.map(f => carpetaDe(f)));
+  $("n_estado").textContent = `${nArchivos.length} archivo(s) XML/TXT de ${carpetas.size} carpeta(s): ${[...carpetas].slice(0, 4).join(", ")}${carpetas.size > 4 ? "…" : ""}`;
+}
+function carpetaDe(f) { const p = String(f.ruta || f.webkitRelativePath || "").split("/"); return p.length > 1 ? p[p.length - 2] : "(archivos sueltos)"; }
+async function archivosDeEntradas(items) {          // soltar carpetas: se recorren con webkitGetAsEntry
+  const out = [];
+  async function andar(e, ruta) {
+    if (!e) return;
+    if (e.isFile) { await new Promise(ok => e.file(f => { f.ruta = ruta + f.name; out.push(f); ok(); }, () => ok())); return; }
+    const lector = e.createReader();
+    for (;;) {
+      const lote = await new Promise(ok => lector.readEntries(ok, () => ok([])));
+      if (!lote.length) break;
+      for (const x of lote) await andar(x, ruta + e.name + "/");
+    }
+  }
+  for (const it of items) await andar(it.webkitGetAsEntry ? it.webkitGetAsEntry() : null, "");
+  return out;
+}
+async function correrCarpetas() {
+  const lista = listaCliente($("n_lista").value);
+  if (!nArchivos.length) { $("n_salida").innerHTML = franja("ambar", "Falta elegir la carpeta", "Usa «Elegir carpeta…» o suelta aquí NoAuthorizedPayloads / NoAuthorizedRequerimientosSAT."); return; }
+  const desde = $("n_desde").value ? new Date($("n_desde").value + "T00:00:00").getTime() : -Infinity;
+  const hasta = $("n_hasta").value ? new Date($("n_hasta").value + "T00:00:00").getTime() + 86400000 : Infinity;
+  const usar = nArchivos.filter(f => f.lastModified >= desde && f.lastModified < hasta);
+  if (!usar.length) { $("n_salida").innerHTML = franja("ambar", "Ningún archivo en esas fechas", `Hay ${nArchivos.length} archivo(s) cargados: amplía Desde / Hasta o déjalas vacías.`); return; }
+  const filas = [], saltados = [];
+  for (let i = 0; i < usar.length; i++) {
+    const f = usar[i];
+    if (i % 50 === 0) { $("n_salida").innerHTML = franja("ambar", `Leyendo ${i + 1} de ${usar.length}…`); await new Promise(ok => setTimeout(ok, 0)); }
+    if (f.size > 5 * 1024 * 1024) { saltados.push(f.name); continue; }
+    let t = "";
+    try { t = await f.text(); } catch (e) { saltados.push(f.name); continue; }
+    const r = leerDocSimphony(f.name, t);
+    r.enTexto = lista.filter(b => b.length >= 4 && t.includes(b));
+    r.carpeta = carpetaDe(f); r.modificado = f.lastModified; r.f = f;
+    filas.push(r);
+  }
+  unirPares(filas);
+  const out = [];
+  if (saltados.length) out.push(franja("ambar", `${saltados.length} archivo(s) sin leer (más de 5 MB o sin permiso)`, saltados.slice(0, 8).join(", ")));
+  let mostrar;
+  if (!lista.length) {
+    mostrar = filas.slice().sort((a, b) => b.modificado - a.modificado).slice(0, 60);
+    out.push(franja("verde", `${filas.length} archivo(s) leídos`, "Sin lista del cliente: abajo, los 60 más nuevos."));
+  } else {
+    const { hall, falta } = cruzarLista(filas, lista);
+    mostrar = hall;
+    out.push(franja(falta.length ? (falta.length === lista.length ? "rojo" : "ambar") : "verde",
+                    `Aparecieron ${lista.length - falta.length} de ${lista.length} · ${filas.length} archivo(s) leídos`,
+                    falta.length ? `No aparecieron (${falta.length}): ${falta.join(", ")}` : "Todos aparecieron."));
+    if (lista.some(b => b.length < 3)) out.push(franja("ambar", "Con menos de 3 caracteres solo se busca como cheque exacto"));
+  }
+  nUltimo = mostrar;
+  const cols = lista.length ? ["buscado", "como", "tipo", "cheque", "documento", "fecha", "total", "archivo", "carpeta"]
+                            : ["tipo", "cheque", "documento", "fecha", "total", "archivo", "carpeta"];
+  const color = { "cheque": "verde", "factura": "verde", "ultimos digitos": "amarillo", "nombre del archivo": "amarillo", "dentro del XML": "rojo" };
+  out.push(`<div class="fila"><button class="b" id="n_copiar">Copiar tabla</button><button class="b" id="n_csv">Bajar CSV</button>
+    <span class="ayuda">Clic en una fila: ver el XML en la pestaña Trama.</span></div>`);
+  out.push(`<div class="card"><div class="tabla"><table><thead><tr>${cols.map(c => `<th>${esc(c)}</th>`).join("")}</tr></thead><tbody>${
+    mostrar.map((r, i) => `<tr data-fila="${i}" style="cursor:pointer">${cols.map(c => c === "como"
+      ? `<td><span class="pill ${color[r.como] || ""}">${esc(r.como)}</span></td>` : `<td>${esc(r[c])}</td>`).join("")}</tr>`).join("")
+    }</tbody></table></div></div>`);
+  $("n_salida").innerHTML = out.join("");
+  const tsv = sep => [cols.join(sep), ...mostrar.map(r => cols.map(c => String(r[c] == null ? "" : r[c]).replace(/[\t\r\n;"]/g, " ")).join(sep))].join("\r\n");
+  $("n_copiar").onclick = () => copiar(tsv("\t")).then(() => $("n_copiar").textContent = "Copiada");
+  $("n_csv").onclick = () => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob(["﻿" + tsv(";")], { type: "text/csv;charset=utf-8" }));
+    a.download = "simphony_no_autorizados_" + new Date().toISOString().slice(0, 16).replace(/\D/g, "") + ".csv";
+    a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  };
+  document.querySelectorAll("[data-fila]").forEach(tr => tr.onclick = async () => {
+    const r = mostrar[+tr.dataset.fila]; $("t_texto").value = await r.f.text(); ir("trama"); correrTrama();
+  });
+}
+function iniciarCarpetas() {
+  for (const id of ["n_carpeta", "n_archivos"]) $(id).onchange = e => { sumarArchivos([...e.target.files]); e.target.value = ""; };
+  $("n_limpiar").onclick = () => { nArchivos = []; $("n_estado").textContent = "Sin archivos."; $("n_salida").innerHTML = ""; };
+  $("n_ir").onclick = () => correrCarpetas();
+  const zona = $("p_carpetas");
+  zona.addEventListener("dragover", e => { e.preventDefault(); $("n_zona").style.borderColor = "var(--accent)"; });
+  zona.addEventListener("dragleave", () => $("n_zona").style.borderColor = "");
+  zona.addEventListener("drop", async e => {
+    e.preventDefault(); $("n_zona").style.borderColor = "";
+    const items = [...(e.dataTransfer.items || [])];
+    sumarArchivos(items.length && items[0].webkitGetAsEntry ? await archivosDeEntradas(items) : [...e.dataTransfer.files]);
+  });
+}
+
 // ====================================================================== autoprueba (contra la brújula de Python)
 function autoprueba() {
   const fallas = [];
@@ -619,6 +792,7 @@ function iniciar() {
   ["q_tipo", "q_dias", "q_valor"].forEach(id => $(id).oninput = pintarConsulta); $("q_tipo").onchange = pintarConsulta;
   $("q_copiar").onclick = () => copiar($("q_sql").textContent).then(() => $("q_copiar").textContent = "Copiada");
   $("r_ir").onclick = correrResultado;
+  iniciarCarpetas();                                  // nuevo kit 0.2
   pintarConsulta();
   $("pie_version").textContent = `Kit ${D.kit} · brújula ${D.versiones.brujula} · Pendientes ${D.versiones.pendientes} · Doctor ${D.versiones.doctor}`;
   $("autoprueba").onclick = () => { const r = autoprueba(); ir("brujula");

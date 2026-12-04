@@ -24,7 +24,8 @@ import re
 import sys
 from datetime import datetime
 
-VERSION_KIT = "0.1"                                      # nuevo 03/12/2026: prototipo
+VERSION_KIT = "0.2"                                      # cambio 0.2 (03/12/2026): pestaña «Carpetas (Simphony)»: busca dentro
+                                                         # de los XML de NoAuthorized* la lista del cliente (Marriott, sin PowerShell). 0.1: prototipo
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
 RAIZ = os.path.dirname(AQUI)
