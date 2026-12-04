@@ -242,7 +242,8 @@ Las versiones reales salen de la línea `VERSION = …` de cada script.
   `NumeroDocumento 0000000000` = mySatcom asigna el siguiente (sirve para la copia de testing, no gasta números).
 - Reemitir: fecha de hoy (CR UTC-6), quitar EstadoComprobante, ClaveAcceso, NumeroAutorizacion, FechaIN, FechaAutorizacion. Probar en **testing** primero, luego producción.
 - Secuencial: en el Api Integraciones/SQL Server `fiscalDB.dbo.SECUENCIALES` (Secuencia = últimos 10 dígitos; filtrar por RucEmisor, Establecimiento, Punto, CodigoTipo).
-  En el cliente MARINA (Opera + Sybase) el sender usa el DSN `FiscalDB` con `generar_secuencial=1` y `schema_secuencial=FiscalDB.`: la tabla real en Sybase **sigue sin confirmar** (se pidió `SELECT * FROM FiscalDB.SECUENCIALES;`).
+  En el cliente MARINA (Ecodesarrollo Papagayo, CR) el sender usa el DSN `FiscalDB` con `generar_secuencial=1` y `schema_secuencial=FiscalDB.`: la tabla real **sigue sin confirmar** (se pidió `SELECT * FROM FiscalDB.SECUENCIALES;`).
+  **Julian (03/12): Sybase es solo de Micros.** Simphony (y su fiscalDB) va en SQL Server → consultas de SSMS.
 - **Pendiente de confirmar:** código de referencia **16** «sustituye comprobante rechazado» (vigente desde 01/11/2026); Reemisión CR no agrega `InformacionReferencia`.
   También cédula jurídica alfanumérica en sociedades nuevas (Reemisión CR la marcaría como clave inválida, sin tocarla).
 
@@ -367,7 +368,7 @@ Después del arreglo del SP devolvió el cliente completo. Julian también revis
 ## 12. Abierto / por confirmar
 
 1. **Compilar** el .exe cuando Julian lo pida (todo desde el 02/12 está sin compilar).
-2. CR: tabla real del secuencial en el Sybase del sender (MARINA); código de referencia 16 en la reemisión; paso 3 opcional (subir lotes a testing/producción desde la herramienta).
+2. CR: tabla real del secuencial de MARINA (fiscalDB en SQL Server); código de referencia 16 en la reemisión; paso 3 opcional (subir lotes a testing/producción desde la herramienta).
 3. Bolivia: revisar en Opera/FLIP por qué no viaja el CAJERO en Los Tajibos (y el aviso «spflip_bo_detalles_rbi no retorna información»).
 4. Ecuador: encontrar el TrxCode sin grupo de Giardini (folios 3854891 y 3852886) en Mapa de buckets.
 5. Diagnóstico de SP: **probado en producción HRSJ (03/12)** con 00100001040000084652: cliente OK tras el arreglo; `spflip_cr_imp_globales_recalculado_wa` vacío porque el IVA va por línea en `spflip_cr_detalles_recalculado_wa` (normal). Ojo: IVA por línea 19973.18 vs TotalImpuesto 19973.17. Falta confirmar en el portal que quedó autorizado. 1.1 sin compilar.
