@@ -223,7 +223,7 @@ En el proyecto de Claude además: `RESUMEN_DETALLADO.md` (26/11), `docs_satcom\`
   (`firma_huella.txt`), `SHA256.txt`.
 - `Construir exe unico.bat` = `/unico` (`--onefile`): un solo `SatcomHerramientas.exe`. Es el que usa Julian. `/bootloader` recompila el arranque.
 - Al agregar un módulo: registrarlo en `MODULOS` + `SISTEMAS_DE` del dashboard, en `PROPIOS` de `satcom_app.py`, en el chequeo/`--hidden-import`/`--add-data` de `Construir exe.bat` y en el `.spec`.
-- **Estado:** el último .exe se armó el 01/12 (versión de archivo 3.8.0.0). **Todo lo hecho del 02/12 en adelante (dashboard 3.9 → 3.11, Pendientes, brújula, Diagnóstico de SP, etc.) está instalado como .py en la PC pero NO compilado.** Julian corre el .exe, así que esos cambios le llegan al .exe solo cuando compile.
+- **Estado:** el último .exe se armó el **03/12/2026 21:20** (`Construir exe unico.bat`, 491 pruebas OK, 42 MB, versión de archivo 3.10.0.0 porque la cadena `VERSION` del dashboard está fijada en "3.10"; SHA256 `4ec03449…`, etiqueta git `exe-20261203`). Trae todo hasta dashboard v3.13, Reprocesador Simphony 1.12.5 y estado_documento.
 
 ---
 
