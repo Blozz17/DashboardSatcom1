@@ -374,6 +374,10 @@ Después del arreglo del SP devolvió el cliente completo. Julian también revis
 6. Pendientes todavía no lista lo de `NoAuthorizedRequerimientosSAT` (solo el buscador).
 7. Origen de las reglas `bo_sello_3min` y `ec_ruc_pruebas` (no están en fuentes oficiales).
 8. `log_tramas_flip.estado`: en producción HRSJ (03/12) solo hay **NULL** (38.073, hasta hoy) y **3** (777, último 27/11); nada de -1/0/1. **3 = error al armar el comprobante: confirmado** con `detalle_proceso` (VAL_ERROR de identificación «00»/«000», «Sin datos de resumen… no retorna información», «La subconsulta ha devuelto más de un valor»); el conciliador ya lo trata así (`ESTADOS_NUM`). NULL = sin error (inferido: es la gran mayoría y sigue hasta hoy).
+   **HRSJ, estado 3 «La subconsulta ha devuelto más de un valor» (225 casos desde 2025):** el `id_apiclient` (= `id_sat` en las tablas `sat_logging.dbo.flip_*`)
+   **se repite entre envíos de fechas distintas** (81742497: 2025-04-11 11:48:17 y 2026-11-21 11:48:17, ¡misma hora!) y los SP leen `flip_totalinfo`/`flip_folioheaderinfo` solo por id_sat → 2 filas.
+   Hipótesis: el id se genera a partir de la hora del día. Es del producto (API.OFIS.FLIP) → escalar a Satcom. Nunca cruzar por id_apiclient sin la fecha.
+   En HRSJ `log_tramas_flip` no tiene `request_opera` (el JSON va en `trama`); `id_externo` = FiscalFolioId, cambia en cada envío (el conciliador agrupa por él: corregir a FolioNo).
    Mismo día: `sc_emision_documento` en HRSJ tiene `ed_num_siguiente` (decimal) e `ed_info_adicional` (xml), no `ed_secuencial_actual` (SARA se equivocó).
 9. Generador de trama de CR y EC en flip_rx (esperaba logs del OFIS); fiscalDB en MySQL necesitaría otro conector.
 10. (Resuelto 03/12: el `LEEME.txt` viejo se quitó.)
