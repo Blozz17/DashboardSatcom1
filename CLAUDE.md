@@ -251,6 +251,9 @@ Las versiones reales salen de la línea `VERSION = …` de cada script.
   **Pero TF_ESTADO 0 no es «autorizado»:** `TF_ESTADO_COMPROBANTE` traía Autorizado 4859, **En proceso del Autorizador 233, Rechazado 20**, Error al procesar 5, Error Envio Autorizador 1, Error de conexion 1.
   Revisor/Reenvío/Diagnóstico filtran solo por TF_ESTADO (<> 0, IN (1,-1)) → **no ven esos rechazos**: hay que mirar también TF_ESTADO_COMPROBANTE. Todas las filas guardan TF_TRAMA_SAT y payload; cheques se repiten (máx. 2).
   `TF_CLAVE_ACCESO` (50) trae el consecutivo completo y la cédula → sirve para buscar el número.
+  Los 20 rechazados y 7 errores (sep–dic) tienen `TF_MENSAJE` NULL y `TF_PAYLOAD_RESPONSE` es la respuesta al POS (código 1, sin motivo):
+  **el motivo del rechazo de Hacienda no está en fiscalDB**, solo en mySatcom (portal). PartnerId de la respuesta = `001-00003-04-0000031064` (con tipo).
+  `TF_FECHA_RECEPCION` existe. «En proceso del Autorizador» 233 y creciendo (138 en nov): probablemente se quedó sin actualizar tras 12 consultas.
 - **Pendiente de confirmar:** código de referencia **16** «sustituye comprobante rechazado» (vigente desde 01/11/2026); Reemisión CR no agrega `InformacionReferencia`.
   También cédula jurídica alfanumérica en sociedades nuevas (Reemisión CR la marcaría como clave inválida, sin tocarla).
 
