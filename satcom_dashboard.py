@@ -271,6 +271,10 @@ try:                                                     # nuevo v3.11 (03/12): 
     import estado_documento as ED
 except ImportError:
     ED = None
+try:                                                     # nuevo (04/12): Índice de salud, alerta temprana, qué pasa si, qué hacer hoy
+    import pulso_centro as PC
+except ImportError:
+    PC = None
 
 
 def _ajustes():                                          # nuevo v3.1: QSettings en la sesión si es portable
@@ -1932,6 +1936,53 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
                        fm.elidedText(sub, Qt.TextElideMode.ElideRight, ancho_txt))
 
     # ── ficha de un numero grande (KPI) ──
+    def vaciar_layout(lay):                              # nuevo (04/12): quita y borra los widgets de un layout
+        while lay.count():
+            it = lay.takeAt(0)
+            w = it.widget()
+            if w is not None:
+                w.setParent(None)
+                w.deleteLater()
+
+    class Curva(QWidget):                                # nuevo (04/12): «¿Qué pasa si…?», pendientes día a día
+        def __init__(self):
+            super().__init__()
+            self.serie, self.inicio = [], 0
+            self.setFixedHeight(90)
+            self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+        def poner(self, serie, inicio):
+            self.serie, self.inicio = list(serie or []), inicio
+            self.update()
+
+        def paintEvent(self, _):
+            p = QPainter(self)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+            p.setBrush(C("surface"))
+            p.setPen(QPen(C("line"), 1))
+            p.drawRoundedRect(r, 10, 10)
+            vals = [self.inicio] + self.serie
+            if len(vals) < 2:
+                return
+            alto = max(max(vals), 1)
+            area = r.adjusted(14, 12, -60, -18)
+            puntos = [QPointF(area.left() + area.width() * i / (len(vals) - 1),
+                              area.bottom() - area.height() * v / alto) for i, v in enumerate(vals)]
+            fin = vals[-1]
+            color = C("ok") if fin == 0 else C("bad") if fin > self.inicio else C("warn")
+            p.setPen(QPen(color, 2.4))
+            for a, b in zip(puntos, puntos[1:]):
+                p.drawLine(a, b)
+            p.setPen(C("muted"))
+            p.setFont(fuente(F_TEXTO, 10))
+            p.drawText(QRectF(area.left(), area.bottom() + 2, 80, 14), IZQ, "hoy %d" % self.inicio)
+            p.drawText(QRectF(area.right() - 80, area.bottom() + 2, 80, 14),
+                       Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, "día %d" % (len(vals) - 1))
+            p.setPen(color)
+            p.setFont(fuente(F_TEXTO, 12, QFont.Weight.DemiBold))
+            p.drawText(QRectF(area.right() + 6, puntos[-1].y() - 9, 54, 18), IZQ, str(fin))
+
     class Kpi(QWidget):
         def __init__(self, etiqueta, color=None):
             super().__init__()
@@ -2881,7 +2932,8 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
             self.kpi = {}
             # cambio v3.13: primero lo que importa (pendientes, rechazos de hoy, por vencer), cada uno abre su lista;
             # «Módulos abiertos» se quitó
-            for clave, etiqueta, color in (("pend", "Pendientes", "warn"), ("rech_hoy", "Rechazos de hoy", "bad"),
+            for clave, etiqueta, color in (("salud", "Índice de salud", None),   # nuevo (04/12): KPI compuesto 0-100
+                                           ("pend", "Pendientes", "warn"), ("rech_hoy", "Rechazos de hoy", "bad"),
                                            ("venc", "Por vencer", "warn"),
                                            ("folios", "Folios en el radar", None), ("logs", "Logs en el radar", None),
                                            ("hoteles", "Hoteles configurados", None)):
@@ -2894,6 +2946,11 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
                                          "Los rechazos están en el radar de abajo, por hotel y día")
             self.kpi["venc"].al_clic(lambda: self.ver(2), "Firma .p12, rangos y resoluciones por vencer o vencidos.\n"
                                      "Clic: abre Hoteles (la firma sale en el informe de Pendientes)")
+            self.kpi["salud"].al_clic(lambda: self.copiar_resumen_ejecutivo(),
+                                      "Índice de salud 0-100: urgencias, atascados, volumen, tendencia y rechazos.\n"
+                                      "Clic: copia el resumen ejecutivo para el ticket o el jefe")
+            if PC:
+                self._panel_pulso(col)                                # nuevo (04/12)
             col.addWidget(QLabel("Radar de rechazos por hotel y día", objectName="seccion"))
             self.radar_tabla = tabla_nueva(["Hotel", "Día", "Folios", "Aceptados", "Rechazados", "vs día anterior", "Motivo principal", "Logs"],
                                            (110, 100, 70, 90, 100, 120, 330))
@@ -2916,6 +2973,137 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
             fila2.addLayout(c2, 1)
             col.addLayout(fila2)
             return area
+
+        # nuevo (04/12, pedido de Julian «que el dashboard decida»): qué hacer hoy, alerta temprana y qué pasa si
+        def _panel_pulso(self, col):
+            from PySide6.QtWidgets import QComboBox, QSpinBox
+            cab, fila = caja_flujo(10, 6)
+            fila.addWidget(QLabel("Qué hacer hoy, en este orden", objectName="seccion"))
+            b = QPushButton("Copiar resumen ejecutivo", objectName="secundario")
+            b.setToolTip("Párrafos para el ticket o el jefe: índice, pendientes por país, tendencia y acciones")
+            b.clicked.connect(self.copiar_resumen_ejecutivo)
+            fila.addWidget(b)
+            col.addWidget(cab)
+            self.pulso_acciones = QVBoxLayout()
+            self.pulso_acciones.setSpacing(6)
+            col.addLayout(self.pulso_acciones)
+            col.addWidget(QLabel("Alerta temprana", objectName="seccion"))
+            self.pulso_alertas = QVBoxLayout()
+            self.pulso_alertas.setSpacing(4)
+            col.addLayout(self.pulso_alertas)
+            col.addWidget(QLabel("¿Qué pasa si…?", objectName="seccion"))
+            caja, f = caja_flujo(10, 6)
+            f.addWidget(QLabel("País"))
+            self.sim_pais = QComboBox()
+            self.sim_pais.setMinimumWidth(150)
+            f.addWidget(self.sim_pais)
+            f.addWidget(QLabel("Resuelvo por día"))
+            self.sim_ritmo = QSpinBox()
+            self.sim_ritmo.setRange(0, 500)
+            self.sim_ritmo.setMinimumWidth(90)
+            f.addWidget(self.sim_ritmo)
+            caja.setStyleSheet("QLabel{color:%s;font-size:13px;} QComboBox,QSpinBox{background:%s;color:%s;border:1px solid %s;"
+                               "border-radius:8px;padding:5px 10px;min-height:22px;font-size:13px;}"
+                               "QComboBox QAbstractItemView{background:%s;color:%s;selection-background-color:%s;}"
+                               % (TEMA["ink"], TEMA["surface"], TEMA["ink"], TEMA["line"], TEMA["surface"], TEMA["ink"],
+                                  TEMA.get("accent", TEMA["line"])))
+            col.addWidget(caja)
+            self.sim_curva = Curva()
+            col.addWidget(self.sim_curva)
+            self.sim_texto = QLabel("", objectName="suave")
+            self.sim_texto.setWordWrap(True)
+            col.addWidget(self.sim_texto)
+            self.sim_pais.currentIndexChanged.connect(lambda _: self.simular_pulso())
+            self.sim_ritmo.valueChanged.connect(lambda _: self.simular_pulso())
+
+        def _datos_pulso(self):
+            r = getattr(self, "hoy", None) or {}
+            seg = None
+            if RH and r.get("informe"):
+                try:
+                    seg = RH._seguimiento_de(r["informe"])
+                except Exception:
+                    seg = None
+            return r, seg or {}
+
+        def pintar_pulso(self, filas, hot):
+            if not PC or not hasattr(self, "pulso_acciones"):
+                return
+            import avisos_ui as AV
+            r, seg = self._datos_pulso()
+            self._pulso = (r, seg, filas, hot)
+            i = PC.indice_salud(r, seg, filas, hot)
+            self.kpi["salud"].poner("–" if i["sin_datos"] else i["puntaje"], i["titulo"], i["tono"])
+            self.kpi["salud"].setToolTip("Índice de salud %s/100 · %s\n%s\nClic: copia el resumen ejecutivo" % (
+                i["puntaje"], i["titulo"], "\n".join("−%d  %s: %s" % (p, n, d) for n, p, d in i["componentes"]) or "Nada resta."))
+            vaciar_layout(self.pulso_acciones)
+            for n, a in enumerate(PC.siguientes_acciones(r, seg, filas, hot), 1):
+                w = QFrame(objectName="panel")
+                h = QHBoxLayout(w)
+                h.setContentsMargins(12, 8, 12, 8)
+                l = QLabel("%d. %s" % (n, a["texto"]))
+                l.setWordWrap(True)
+                if a["tono"] in ("bad", "warn"):
+                    l.setStyleSheet("color:%s;" % TEMA.get(a["tono"], TEMA["ink"]))
+                h.addWidget(l, 1)
+                if a.get("boton"):
+                    b = QPushButton(a["boton"], objectName="primario" if n == 1 else "secundario")
+                    b.setMinimumWidth(b.sizeHint().width())
+                    b.clicked.connect(lambda _=False, c=a["clave"]: self.revisar_hoy() if c == "__revisar__" else self.por_clave(c))
+                    h.addWidget(b)
+                self.pulso_acciones.addWidget(w)
+            vaciar_layout(self.pulso_alertas)
+            alertas = PC.alertas_tempranas(r, seg, filas, hot)
+            if not alertas:
+                alertas = [("ok", "Nada a la vista: el ritmo no sube, ningún hotel se sale de lo normal y nada vence en 30 días.")]
+            for tono, texto in alertas[:6]:
+                l = QLabel()
+                l.setWordWrap(True)
+                AV.aplicar(l, texto, tono, tam=13, animar=False)
+                self.pulso_alertas.addWidget(l)
+            actual = self.sim_pais.currentData()
+            self.sim_pais.blockSignals(True)
+            self.sim_pais.clear()
+            self.sim_pais.addItem("Todos", "")
+            for p in PC.paises_presentes(seg):
+                self.sim_pais.addItem(PC.PAISES.get(p, p), p)
+            k = self.sim_pais.findData(actual)
+            self.sim_pais.setCurrentIndex(k if k >= 0 else 0)
+            self.sim_pais.blockSignals(False)
+            if not getattr(self, "_sim_tocado", False):
+                rt = PC.ritmo(seg)
+                self.sim_ritmo.blockSignals(True)
+                self.sim_ritmo.setValue(max(1, int(round(rt.get("salen", 0)))) if rt else 1)
+                self.sim_ritmo.blockSignals(False)
+            self.simular_pulso(inicial=True)
+
+        def simular_pulso(self, inicial=False):
+            if not PC or not getattr(self, "_pulso", None):
+                return
+            if not inicial:
+                self._sim_tocado = True
+            r, seg, filas, hot = self._pulso
+            pais = self.sim_pais.currentData() or ""
+            c = PC.desglose(seg, pais)
+            total_c = sum(PC.desglose(seg).values()) or 1
+            n = sum(c.values())
+            rt = PC.ritmo(seg)
+            entran = (rt.get("entran", 0.0) * n / float(total_c)) if rt else 0.0
+            s = PC.simular(n, entran, self.sim_ritmo.value())
+            self.sim_curva.poner(s["serie"], n)
+            detalle = ", ".join("%s %d" % (PC.NOMBRE_ACCION.get(a, a), v) for (_, a), v in c.most_common(4))
+            self.sim_texto.setText("%s%d pendiente(s)%s. Entran ~%s/día%s. %s" % (
+                (self.sim_pais.currentText() + ": ") if pais else "", n, (" (" + detalle + ")") if detalle else "",
+                PC._num(round(entran, 1)), "" if rt else " (hace falta más de una revisión para medirlo)", s["texto"]))
+
+        def copiar_resumen_ejecutivo(self):
+            if not PC:
+                return
+            r, seg, filas, hot = getattr(self, "_pulso", None) or (self._datos_pulso() + ([], []))
+            texto = PC.resumen_ejecutivo(r, seg, filas, hot)
+            QApplication.clipboard().setText(texto)
+            anotar(self.carpeta, "resumen", "resumen ejecutivo copiado")
+            self.aviso.mostrar("Resumen ejecutivo copiado: pégalo en el ticket o el correo.", "ok", 3500)
 
         def _vista_hoteles(self):
             area, w = self._area_scroll()
@@ -4239,6 +4427,7 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
                                    "bad" if r.get("urgentes") or any(h["tono"] == "bad" for h in hot) else "warn" if venc + avisos else "ok")
             poner_filas(self.radar_tabla, [[f["hotel"], f["dia"], f["folios"], f["ok"], f["rech"], f["tendencia"], f["motivo"], f["logs"]] for f in filas],
                         col_pastilla=4, tono_de=lambda f: "bad" if f[4] else "ok", mono=(1, 2, 3))
+            self.pintar_pulso(filas, hot)                            # nuevo (04/12)
             self.l_control_sub.setText("%s · %d logs en el radar%s" % (
                 self.l_fecha.text(), len(logs), "" if filas else " · suelta logs en la bandeja o usa \"Agregar logs al radar\""))
             self.ctl_recientes.clear()
@@ -4349,6 +4538,10 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
             if RH and any(m["clave"] == "pendientes" for m in self.modulos):   # nuevo v3.10
                 cmds.append(("Informe del día (o revisar hoy, solo lectura)", self.abrir_informe_hoy))
                 cmds.append(("Revisar hoy de nuevo (Pendientes, solo lectura)", self.revisar_hoy))
+            if PC:                                                   # nuevo (04/12)
+                cmds.append(("Copiar resumen ejecutivo (índice de salud, pendientes y qué hacer hoy)",
+                             lambda: (self.refrescar_control(), self.copiar_resumen_ejecutivo())))
+                cmds.append(("Qué hacer hoy · Centro de control", lambda: self.ver(1)))
             ult_log = next((r for r in self.recientes() if os.path.isfile(r) and es_log(os.path.basename(r))), None)
             if ult_log:
                 mod = next((x for x in self.modulos + self.mas if x["clave"] == "auditoria"), None)

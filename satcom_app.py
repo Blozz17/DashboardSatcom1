@@ -19,7 +19,7 @@ import runpy
 import shutil
 import sys
 
-VERSION = "1.6.2"                            # cambio 03/12/2026 1.6.2: estado_documento.py (estado en el buscador). 1.6.1: satcom_core.py (núcleo común). Antes 1.6, 01/12/2026: Cheques de Micros (v3.8). Antes 1.5: Reemisión Costa Rica (v3.7). Antes 1.4: Reenvío Simphony
+VERSION = "1.6.3"                            # cambio 04/12/2026 1.6.3: pulso_centro.py (Centro de control que decide). 1.6.2: estado_documento.py (estado en el buscador). 1.6.1: satcom_core.py (núcleo común). Antes 1.6, 01/12/2026: Cheques de Micros (v3.8). Antes 1.5: Reemisión Costa Rica (v3.7). Antes 1.4: Reenvío Simphony
 CARPETA = "Herramientas SatcomLa"
 DATOS = ("catalogo_bolivia.json", "reglas_pais.json")   # cambio: se copian solo si no existen (el usuario los puede cambiar)
 PROPIOS = {"satcom_dashboard.py", "reproceso_comprobantes.py", "flip_rx.py", "doctor_tramas.py", "in_a_dto.py",
@@ -27,7 +27,7 @@ PROPIOS = {"satcom_dashboard.py", "reproceso_comprobantes.py", "flip_rx.py", "do
            "mapa_buckets.py", "conciliador.py", "satcom_sesion.py", "cargar_logs_bd.py",
            "reproceso_web.py", "revisor_simphony.py", "reenvio_simphony.py", "reprocesador_simphony.py",
            "reemision_cr.py", "micros_carga.py", "pendientes.py", "cierre.py", "informe_dia.py", "seguimiento.py", "brujula.py", "avisos_ui.py", "desofuscar.py", "resumen_hoy.py",
-           "diagnostico_sp.py", "visor_json.py", "satcom_core.py", "estado_documento.py"}  # nuevo 03/12: núcleo común. n33: Diagnóstico de SP y visor JSON  # nuevo: Pendientes (dashboard 3.9)                                          # nuevo v1.5: Reemisión Costa Rica                           # cambio: modulos nuevos v3.1, v3.2 y v3.3
+           "diagnostico_sp.py", "visor_json.py", "satcom_core.py", "estado_documento.py", "pulso_centro.py"}  # nuevo 03/12: núcleo común. n33: Diagnóstico de SP y visor JSON  # nuevo: Pendientes (dashboard 3.9)                                          # nuevo v1.5: Reemisión Costa Rica                           # cambio: modulos nuevos v3.1, v3.2 y v3.3
 
 
 def _origen():
