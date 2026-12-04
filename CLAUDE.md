@@ -248,6 +248,9 @@ Las versiones reales salen de la línea `VERSION = …` de cada script.
   (Reemisión CR 1.4 exige RucEmisor = cédula → se detendría: corregir para aceptar la única fila vacía); `Secuencia` = **último usado** (confirmado contra TRANSACCION_FE);
   tipos 98 «Nota de Consumo» y 97 «Anulación Nota Consumo» además de 01/03/04; `TF_NUMERO_DOCUMENTO` = `001-00002-0000005217` (sin el tipo: buscar también por tipo).
   El Reprocesador Simphony busca el número en la BD solo exacto → hacerlo flexible. Purga a 90 días (`PurgarDatosBDD`): lo viejo solo está en carpetas. En 90 días todo estaba en estado 0.
+  **Pero TF_ESTADO 0 no es «autorizado»:** `TF_ESTADO_COMPROBANTE` traía Autorizado 4859, **En proceso del Autorizador 233, Rechazado 20**, Error al procesar 5, Error Envio Autorizador 1, Error de conexion 1.
+  Revisor/Reenvío/Diagnóstico filtran solo por TF_ESTADO (<> 0, IN (1,-1)) → **no ven esos rechazos**: hay que mirar también TF_ESTADO_COMPROBANTE. Todas las filas guardan TF_TRAMA_SAT y payload; cheques se repiten (máx. 2).
+  `TF_CLAVE_ACCESO` (50) trae el consecutivo completo y la cédula → sirve para buscar el número.
 - **Pendiente de confirmar:** código de referencia **16** «sustituye comprobante rechazado» (vigente desde 01/11/2026); Reemisión CR no agrega `InformacionReferencia`.
   También cédula jurídica alfanumérica en sociedades nuevas (Reemisión CR la marcaría como clave inválida, sin tocarla).
 
