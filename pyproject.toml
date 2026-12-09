@@ -1,0 +1,71 @@
+# Configuración de herramientas de DESARROLLO (Ruff, Pyright, pytest).
+# No es parte del .exe: PyInstaller no lee este archivo y "Construir exe.bat" no cambia.
+# Guía: CALIDAD_DEV.md
+
+[tool.ruff]
+target-version = "py312"          # el .exe se arma con Python 3.12 (PySide6 6.6.3.1)
+line-length = 120
+force-exclude = true              # respeta las exclusiones también cuando pre-commit pasa archivos sueltos
+extend-exclude = [
+    "Herramientas SatcomLa",      # copia para repartir, no se revisa dos veces
+    "build", "dist", ".venv_exe", ".venv_dev",
+    "datos", "pendientes", "micros_carga", "reproceso_web", "RX_desde_BD", "sql", "ajustes",
+]
+
+[tool.ruff.lint]
+# Conservador: solo errores reales (nombres sin definir, imports que sobran, sintaxis)
+# y bugbear, que encuentra fallos de lógica comunes. Nada de estilo.
+select = [
+    "F",    # pyflakes: nombres no definidos, imports y variables sin usar
+    "E4",   # imports mal puestos
+    "E7",   # comparaciones raras (== None, not x in y, except pelado)
+    "E9",   # errores de sintaxis
+    "B",    # flake8-bugbear: trampas de Python
+    "PLE",  # pylint, solo errores
+]
+ignore = [
+    # estilo que el código usa a propósito (líneas compactas)
+    "E401",  # varios imports en una línea
+    "E701", "E702", "E703",  # varias sentencias en una línea / punto y coma
+    "E731",  # lambda asignada a variable
+    "E741",  # nombres como l, O, I
+    "E402",  # import después de código (las pruebas ponen sys.path primero)
+    # bugbear demasiado ruidoso para este código
+    "B007",  # variable del for sin usar
+    "B008",  # llamada en valor por defecto
+    "B009", "B010",  # getattr/setattr con texto fijo
+    "B023",  # lambda dentro de un for: revisados los 17 casos, todos se usan en la misma vuelta
+    "B904",  # raise dentro de except sin "from"
+    "B905",  # zip() sin strict=
+]
+
+[tool.pyright]
+pythonVersion = "3.12"
+pythonPlatform = "Windows"
+typeCheckingMode = "basic"
+include = ["."]
+exclude = ["Herramientas SatcomLa", "build", "dist", ".venv*", "datos", "**/__pycache__"]
+extraPaths = ["pruebas"]
+venvPath = "."
+venv = ".venv_dev"                # entorno de desarrollo (ver CALIDAD_DEV.md)
+reportMissingImports = "warning"  # pytds es opcional
+reportUnhashable = "warning"
+# Apagados por ahora: el código usa dicts y tuplas sin tipos y Pyright da ~1.300
+# avisos falsos con ellos. Se pueden prender de a uno cuando haya tiempo.
+reportCallIssue = "none"
+reportAttributeAccessIssue = "none"
+reportArgumentType = "none"
+reportOptionalMemberAccess = "none"
+reportOptionalSubscript = "none"
+reportOptionalOperand = "none"
+reportIndexIssue = "none"
+reportGeneralTypeIssues = "none"
+reportOperatorIssue = "none"
+
+[tool.pytest.ini_options]
+# Corre las mismas pruebas unittest de pruebas\ (no hace falta cambiarlas).
+# test_flip_rx.py de la raíz queda fuera porque necesita datos\logs.
+testpaths = ["pruebas"]
+pythonpath = [".", "pruebas"]
+python_files = ["test_*.py"]
+addopts = "-q -p no:cacheprovider"

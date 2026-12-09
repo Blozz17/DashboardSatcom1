@@ -136,7 +136,7 @@ class Reglas12(unittest.TestCase):
         with open(P.__file__, encoding="utf-8") as fh:
             src = fh.read()
         self.assertIn("Correo para el cliente", src)
-        self.assertEqual(P.VERSION, "1.2")
+        self.assertEqual(P.VERSION, "1.3")                  # 07/12: Pendientes 1.3 (fiscalDB Simphony)
 
 
 class Veredicto(unittest.TestCase):

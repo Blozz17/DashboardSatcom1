@@ -43,7 +43,7 @@ from datetime import datetime
 
 import satcom_core as SC                                   # nuevo v1.12.1: núcleo común (ofuscación)
 
-VERSION = "1.14"  # cambio 1.14 (04/12/2026): MARINA: busqueda en carpetas en hilo con Detener y tope, serie 001-00002-01-n y clave en carpetas, Traer problemas de fiscalDB, Salud de fiscalDB (tasa, tendencia, proyeccion), CSV, pais por fiscalDB, Version 404 informativo, botones en dos filas. Antes 1.13:  # cambio 1.13 (03/12/2026, MARINA): TF_ESTADO 0 no es autorizado, manda TF_ESTADO_COMPROBANTE; numero flexible en la BD (5217, 001-00002-01-..., consecutivo de 20, clave de 50). Antes: cambio 1.12.5 (03/12/2026): búsqueda en carpetas más flexible (prefijo pegado o solo el número, columna «como», dentro del XML). 1.12.4: «PowerShell para el CAPS» busca dentro de los XML de NoAuthorized* la lista del cliente (solo lectura). 1.12.3 (03/12/2026, lab): CodigoEmisor 0 ya no bloquea en falso, aviso de respuesta vacía del Api y de fila en estado 6 tras el envío real. 1.12.2: decide con el mensaje y la regla por pais (brujula: CR consecutivo usado, rechazos de contenido, ya en el ente), estados sin confirmar no se tocan, aviso de reintentos en bucle y de cheque repetido, reserva real con confirmacion, hora del pais. 1.12.1: ofuscación desde satcom_core. 1.12: ClaveTecnica/Pin de Colombia antes de enviar; v1.11: config arriba
+VERSION = "1.16"  # cambio 1.16 (09/12/2026): respeta los mensajes no_reenviar del catalogo del Doctor (ya autorizado en el ente, NC sin referencia, etc.): camino NADA en vez de reenviar. Antes 1.15 (07/12/2026, Julian): Configuración efectiva del Api Integraciones (appsettings en solo lectura, claves ocultas, avisos que explican casos; contexto_api para otras herramientas; Salud usa reintentos de consulta). Antes 1.14:  # cambio 1.14 (04/12/2026): MARINA: busqueda en carpetas en hilo con Detener y tope, serie 001-00002-01-n y clave en carpetas, Traer problemas de fiscalDB, Salud de fiscalDB (tasa, tendencia, proyeccion), CSV, pais por fiscalDB, Version 404 informativo, botones en dos filas. Antes 1.13:  # cambio 1.13 (03/12/2026, MARINA): TF_ESTADO 0 no es autorizado, manda TF_ESTADO_COMPROBANTE; numero flexible en la BD (5217, 001-00002-01-..., consecutivo de 20, clave de 50). Antes: cambio 1.12.5 (03/12/2026): búsqueda en carpetas más flexible (prefijo pegado o solo el número, columna «como», dentro del XML). 1.12.4: «PowerShell para el CAPS» busca dentro de los XML de NoAuthorized* la lista del cliente (solo lectura). 1.12.3 (03/12/2026, lab): CodigoEmisor 0 ya no bloquea en falso, aviso de respuesta vacía del Api y de fila en estado 6 tras el envío real. 1.12.2: decide con el mensaje y la regla por pais (brujula: CR consecutivo usado, rechazos de contenido, ya en el ente), estados sin confirmar no se tocan, aviso de reintentos en bucle y de cheque repetido, reserva real con confirmacion, hora del pais. 1.12.1: ofuscación desde satcom_core. 1.12: ClaveTecnica/Pin de Colombia antes de enviar; v1.11: config arriba
 
 RUTA_APPSETTINGS = r"C:\MySatcom\Satcom.Api.Integracion\appsettings.json"
 PAISES = ("cr", "col", "ec", "pa", "pe", "hn", "py", "BOV2")
@@ -206,6 +206,150 @@ def resumen_config(c, pais="", portal="", carpetas=(), mysatcom_config=None, con
     if carpetas:
         lin.append("Carpetas de buscar: %d (%d existen): %s" % (len(carpetas), sum(os.path.isdir(p) for _, p in carpetas),
                                                                ", ".join(p for _, p in carpetas if os.path.isdir(p))))
+    return "\n".join(lin)
+
+
+# =========================================================================== configuracion efectiva (nuevo 1.15, 07/12/2026)
+# La pantalla «Configuraciones» del Api Integraciones (localhost:8099/configuraciones) lee y escribe el appsettings.json
+# (MySatcomConfig); no vive en fiscalDB. Aqui se lee en solo lectura, se ocultan claves/usuarios/cadenas de conexion y se
+# marcan los valores que suelen explicar casos. Otras herramientas pueden usar contexto_api(ruta).
+_CFG_SENSIBLE = re.compile(r"(?i)(clave|passw|pwd|secret|token|usuario|user|bdd(user|password)|clientid|cadenaconexion|connection|entities)")
+_CFG_VALOR_SENSIBLE = re.compile(r"(?i)(password\s*=|pwd\s*=|user\s*id\s*=|uid\s*=|://[^/\s:@]+:[^/\s@]+@)")
+
+
+def _aplanar_cfg(o, prefijo=""):
+    plano = {}
+    if isinstance(o, dict):
+        for k, v in o.items():
+            plano.update(_aplanar_cfg(v, "%s.%s" % (prefijo, k) if prefijo else str(k)))
+    elif isinstance(o, list):
+        plano[prefijo] = ", ".join(str(x) for x in o)
+    else:
+        plano[prefijo] = o
+    return plano
+
+
+def leer_config_api(ruta=RUTA_APPSETTINGS):
+    """Todas las llaves del appsettings.json del Api Integraciones, aplanadas ('MySatcomConfig.CanalEnvio': valor).
+    Los valores quedan en memoria; para mostrar usar valor_config_visible."""
+    with open(ruta, encoding="utf-8-sig") as f:
+        texto = f.read()
+    try:
+        j = json.loads(texto)
+    except ValueError:
+        j = json.loads(re.sub(r"(?m)^\s*//.*$", "", texto))       # appsettings con comentarios
+    return _aplanar_cfg(j)
+
+
+def es_llave_sensible(llave, valor=""):
+    nombre = str(llave).rsplit(".", 1)[-1]
+    return bool(_CFG_SENSIBLE.search(nombre) or _CFG_VALOR_SENSIBLE.search(str(valor or "")))
+
+
+def valor_config_visible(llave, valor):
+    """Lo que se puede mostrar: las claves, usuarios y cadenas de conexion nunca salen en claro."""
+    if valor is None or str(valor).strip() == "":
+        return "(sin valor)"
+    if es_llave_sensible(llave, valor):
+        s = str(valor)
+        if re.search(r"(?i)(data source|server)\s*=", s):
+            c = _parsear_conexion(s)
+            return "servidor %s / base %s (usuario y clave ocultos)" % (c["servidor"] or "-", c["base"] or "-")
+        return "(oculto)"
+    return str(valor)
+
+
+def _cfg_bool(v):
+    if isinstance(v, bool):
+        return v
+    s = str(v if v is not None else "").strip().lower()
+    return True if s in ("true", "1", "si", "yes") else False if s in ("false", "0", "no") else None
+
+
+def _cfg_int(v):
+    try:
+        return int(str(v).strip())
+    except (TypeError, ValueError):
+        return None
+
+
+def _m(plano, llave):
+    return plano.get("MySatcomConfig." + llave)
+
+
+def contexto_api(plano_o_ruta=RUTA_APPSETTINGS):
+    """Lo que ayuda a explicar un caso, para cualquier herramienta de Simphony. {} si no se puede leer."""
+    try:
+        plano = plano_o_ruta if isinstance(plano_o_ruta, dict) else leer_config_api(plano_o_ruta)
+    except Exception:
+        return {}
+    reint, cada = _cfg_int(_m(plano, "ReintentosConsultaComprobante")), _cfg_int(_m(plano, "ConsultarEstadoComprobanteCada"))
+    return {"canal": str(_m(plano, "CanalEnvio") or ""), "url_apiclient": str(_m(plano, "UrlApiClient") or ""),
+            "ambiente_pruebas": _cfg_bool(_m(plano, "AmbientePruebas")),
+            "consultar_estado": _cfg_bool(_m(plano, "ConsultarEstadoComprobante")),
+            "reintentos_consulta": reint, "consultar_cada_min": cada,
+            "horas_consulta": round(reint * cada / 60.0, 1) if reint and cada else None,
+            "enviar_pendientes_cada": _cfg_int(_m(plano, "EnviarPendientesCada")),
+            "purgar_bdd": _cfg_bool(_m(plano, "PurgarDatosBDD")), "retencion_dias": _cfg_int(_m(plano, "TiempoRetencionBDD")),
+            "hora_purga": _m(plano, "HoraEjecucionPurgaBDD"), "purgar_archivos": _cfg_bool(_m(plano, "PurgarArchivos")),
+            "pos_enviar": _cfg_bool(_m(plano, "PosEnviar")), "envio_sincrono": _cfg_bool(_m(plano, "EnvioSincrono")),
+            "tipo_app": str(_m(plano, "TipoAPP") or ""), "emisor": str(_m(plano, "Emisor") or "")}
+
+
+def alertas_config(plano):
+    """[(tono, llave, texto)] con tono 'bad' | 'warn' | 'info'. Solo valores que explican casos."""
+    c = contexto_api(plano)
+    a = []
+    if c.get("ambiente_pruebas"):
+        a.append(("warn", "AmbientePruebas", "AmbientePruebas=True: el Api trabaja contra PRUEBAS. En un cliente en producción "
+                                             "explica que nada llegue al ente."))
+    if c.get("pos_enviar") is False:
+        a.append(("bad", "PosEnviar", "PosEnviar=False: el Api no envía lo que llega del POS."))
+    if c.get("consultar_estado") is False:
+        a.append(("bad", "ConsultarEstadoComprobante", "ConsultarEstadoComprobante=False: no se consulta el estado; "
+                                                       "TF_ESTADO_COMPROBANTE no se actualiza solo (mirar en el portal)."))
+    elif c.get("horas_consulta"):
+        a.append(("info", "ReintentosConsultaComprobante", "Consulta el estado hasta %d veces cada %d min (~%s h). Lo que siga "
+                  "«En proceso» después de eso probablemente ya no se actualiza solo (por confirmar en el código del Api)." % (
+                      c["reintentos_consulta"], c["consultar_cada_min"], c["horas_consulta"])))
+    if c.get("enviar_pendientes_cada"):
+        a.append(("info", "EnviarPendientesCada", "Reintenta TF_ESTADO -1, 1 y 5 cada %d min (spfdb_obtener_transacciones_pendientes)."
+                  % c["enviar_pendientes_cada"]))
+    if c.get("purgar_bdd"):
+        a.append(("warn", "PurgarDatosBDD", "PurgarDatosBDD=True: borra de fiscalDB lo de más de %s días (a las %s h). "
+                  "Lo más viejo solo está en carpetas (NoAuthorized*)." % (c.get("retencion_dias") or "?", c.get("hora_purga") or "?")))
+    if c.get("purgar_archivos"):
+        a.append(("warn", "PurgarArchivos", "PurgarArchivos=True: también limpia archivos; un documento viejo puede ya no estar en carpetas."))
+    if c.get("canal"):
+        falta = c["canal"].lower().startswith("apiclient") and not c.get("url_apiclient")
+        a.append(("bad" if falta else "info", "CanalEnvio", "CanalEnvio=%s%s" % (
+            c["canal"], " pero UrlApiClient está vacío" if falta else (" (UrlApiClient %s)" % c["url_apiclient"] if c.get("url_apiclient") else ""))))
+    if c.get("envio_sincrono"):
+        a.append(("info", "EnvioSincrono", "EnvioSincrono=True: el POS espera la respuesta del ente al cerrar el cheque (más lento)."))
+    if c.get("tipo_app") and c["tipo_app"].lower() != "simphony":
+        a.append(("warn", "TipoAPP", "TipoAPP=%s (no Simphony): revisar si es el Api correcto." % c["tipo_app"]))
+    if _cfg_bool(plano.get("SyncOptions.Enabled")) or _cfg_bool(plano.get("SyncOptions.ReplicationEnabled")):
+        a.append(("info", "SyncOptions", "Replicación activa (TRANSACCION_FE_SYNC): lo autorizado se replica en lotes."))
+    return a
+
+
+def texto_config_efectiva(ruta=RUTA_APPSETTINGS, plano=None):
+    """Reporte de solo lectura: avisos y todas las llaves por sección, con lo sensible oculto."""
+    plano = plano if plano is not None else leer_config_api(ruta)
+    marca = {"bad": "[!!]", "warn": "[!]", "info": "[i]"}
+    lin = ["Configuración efectiva del Api Integraciones (lo mismo que localhost:8099/configuraciones; claves ocultas): %s" % ruta]
+    al = alertas_config(plano)
+    if al:
+        lin.append("Lo que puede explicar un caso:")
+        lin += ["  %s %s" % (marca[t], txt) for t, _, txt in al]
+    seccion = None
+    for llave in sorted(plano, key=lambda k: (k.split(".", 1)[0] != "MySatcomConfig", k.lower())):
+        sec, nombre = (llave.split(".", 1) + [""])[:2] if "." in llave else ("(raíz)", llave)
+        if sec != seccion:
+            seccion = sec
+            lin.append("[%s]" % sec)
+        lin.append("  %s = %s" % (nombre, valor_config_visible(llave, plano[llave])))
+    lin.append("%d llaves. Los parámetros de la pantalla que no están en el archivo usan el valor por defecto del Api." % len(plano))
     return "\n".join(lin)
 
 
@@ -612,7 +756,7 @@ def _clase_estado(estado):
     return "espera"                                       # en proceso / recibido
 
 
-def evaluar_salud(filas):
+def evaluar_salud(filas, ctx=None):
     """filas: (estado, d7, d7_antes, d30). Devuelve dict con tasa de autorización (7 y 30 días), problemas de la semana
     contra la anterior, proyección a 30 días si sigue el ritmo, semáforo y líneas para mostrar."""
     tot = {"d7": 0, "d7_antes": 0, "d30": 0}
@@ -651,6 +795,11 @@ def evaluar_salud(filas):
             mal["d7"], mal["d7_antes"], "SUBE" if sube else "baja o igual"))
     if esp["d30"]:
         lineas.append("Sin respuesta del ente (En proceso): %d en 30 días, %d esta semana." % (esp["d30"], esp["d7"]))
+        if ctx and ctx.get("horas_consulta"):                                         # 1.15: contexto del appsettings
+            lineas.append("  El Api consulta el estado %d veces cada %d min (~%s h); lo que pase de eso no se actualiza solo: "
+                          "consultar en el portal." % (ctx["reintentos_consulta"], ctx["consultar_cada_min"], ctx["horas_consulta"]))
+        elif ctx and ctx.get("consultar_estado") is False:
+            lineas.append("  ConsultarEstadoComprobante=False en el appsettings: el Api no consulta el estado.")
     if proy:
         lineas.append("Si sigue igual: unos %d documentos con problema en los próximos 30 días." % proy)
     for est, n30, n7 in sorted(detalle, key=lambda x: -x[1])[:5]:
@@ -662,7 +811,7 @@ def evaluar_salud(filas):
             "proyeccion_30": proy, "sube": sube, "tono": tono, "total_30": tot["d30"], "lineas": lineas}
 
 
-def salud_fiscaldb(cn):
+def salud_fiscaldb(cn, ctx=None):
     """nuevo 1.14: lee TRANSACCION_FE (30 días, solo lectura) y evalúa. None si la tabla no tiene las columnas."""
     try:
         cur = cn.cursor()
@@ -675,7 +824,7 @@ def salud_fiscaldb(cn):
         except Exception:
             pass
         return None
-    return evaluar_salud(filas)
+    return evaluar_salud(filas, ctx)
 
 
 COLS_CSV_DIAG = ("entrada", "tf_num", "cheque", "estado", "estado_comprobante", "numero", "num_completo", "id_req", "cufe",
@@ -817,6 +966,15 @@ def _brujula(detalle, pais_iso, con_numero):
         return None
 
 
+def _no_reenviar(detalle):
+    """nuevo v1.16: (causa, accion) del Doctor si el mensaje del ente dice que reenviar no sirve o duplica; si no, None."""
+    try:
+        import doctor_tramas
+        return doctor_tramas.no_reenviar(str(detalle or ""))
+    except Exception:
+        return None
+
+
 def _cr_otro(detalle):
     try:
         import doctor_tramas
@@ -870,6 +1028,9 @@ def _decidir_base(fila, pais="cr"):
         return {"camino": REPROCESAR, "motivo": "Costa Rica: Hacienda ya tiene ese consecutivo; nunca se reenvia con el mismo "
                 "numero: reemitir con consecutivo nuevo (Reemision CR o reservalo en Secuencial)%s" % (
                     "; corregir primero: %s" % otro[:160] if otro else ""), "mantener": False}
+    alto = _no_reenviar(detalle)                      # nuevo v1.16: catalogo del Doctor (reglas_pais con no_reenviar)
+    if alto:
+        return {"camino": NADA, "motivo": "No se reenvia: %s %s" % alto, "mantener": False}
     rechazo = re.search(r"(?i)rechaz", str(fila.get("estado_comprobante") or "") + " " + detalle)
     if pais_doc == "CR" and rechazo:                  # cambio v1.12.2: el pais del documento, no solo el de la ruta
         return {"camino": REPROCESAR, "motivo": "Rechazado en CR: Hacienda no acepta la misma clave, va con consecutivo "
@@ -2205,6 +2366,11 @@ def gui():
         def cargar_config(self):
             self.cfg = leer_appsettings(self.e_cfg.text().strip())
             self.cn = None
+            try:                                                                         # 1.15: configuracion efectiva
+                self.plano_api = leer_config_api(self.cfg["ruta"])
+                self.ctx_api = contexto_api(self.plano_api)
+            except Exception:
+                self.plano_api, self.ctx_api = None, {}
             self.e_api.setText(self.cfg["url_api"])
             self.e_srv.setText(self.cfg["conn"]["servidor"]); self.e_base.setText(self.cfg["conn"]["base"])
             self.c_win.setChecked(self.cfg["conn"]["win_auth"])
@@ -2244,8 +2410,11 @@ def gui():
                     pass
             carpetas = rutas_pendientes(self.cfg)
             texto = resumen_config(self.cfg, pais, self.e_portal.text().strip(), carpetas)
-            self.t_cfg.setPlainText(texto)
-            self.t_cfg_top.setPlainText(texto)
+            avisos = [txt for t, _, txt in alertas_config(self.plano_api)] if self.plano_api else []
+            efectiva = texto_config_efectiva(self.cfg["ruta"], self.plano_api) if self.plano_api else ""
+            self.t_cfg.setPlainText(texto + ("\n\n" + efectiva if efectiva else ""))
+            self.t_cfg_top.setPlainText(texto + ("\nLo que puede explicar un caso (pestaña 1 · Conexion: todas las llaves):\n  "
+                                                 + "\n  ".join(avisos) if avisos else ""))
             self.escribir("Config cargada de %s: emisor %s, AmbientePruebas %s." % (self.cfg["ruta"], self.cfg["emisor"], self.cfg["ambiente_pruebas"]))
             for n, ruta in (("PAYLOAD_TO_REQ", self.cfg["plantilla"]), ("respuesta", self.cfg["plantilla_resp"])):
                 if not plantilla_info(ruta)[0]:
@@ -2285,7 +2454,7 @@ def gui():
 
         def mostrar_salud(self):
             """nuevo 1.14: salud de fiscalDB en el log y en una franja de color arriba del Diagnóstico."""
-            s = salud_fiscaldb(self._conn())
+            s = salud_fiscaldb(self._conn(), getattr(self, "ctx_api", None))
             if not s:
                 return None
             for l in s["lineas"]:

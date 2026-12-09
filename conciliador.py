@@ -40,7 +40,7 @@ from datetime import datetime, timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-VERSION = "1.1.1"                                        # cambio: abre aunque lo lancen desde otra carpeta
+VERSION = "1.2"                                        # cambio: abre aunque lo lancen desde otra carpeta
 # cambio v1.1: consecutivos por pais (EC est-punto-secuencial, CR 20 digitos) y por tipo de documento
 
 PATRON_ERROR = re.compile(r"ERR|FALL|FAIL|RECHAZ|DEVUEL|NO\s*AUTORIZ|INVALID|EXCEP|DENEG|ANULAD|TIMEOUT", re.I)   # = Reprocesador (cambio: FAIL, el FAILURE del OFIS)
@@ -244,7 +244,9 @@ def conciliar(filas, secuenciales=(), bills_opera=(), horas_pendiente=2, max_hue
         buenos = {(x["serie"], x["n"]) for x in intentos if x["clase"] == "ok" and x["n"] is not None}
         if len(buenos) > 1:
             h("FOLIO DOBLE", "", ", ".join(_numero(*b) for b in sorted(buenos)), folio,
-              "el folio quedó procesado con %d números: revisar si hay factura duplicada" % len(buenos))
+              ("el folio quedó procesado con %d números: revisar si hay factura duplicada. Si el segundo envío salió de un "
+               "reenvío de folio fiscal desde Opera (Resend Fiscal Folio), la primera ya es válida: anular la repetida con "
+               "nota de crédito y restringir ese permiso en Opera Cloud." % len(buenos)))     # cambio 1.2 (tickets Zoho 09/12/2026)
         ult = intentos[-1]
         if ult["clase"] == "error" and not buenos:
             if ult["n"] is not None:

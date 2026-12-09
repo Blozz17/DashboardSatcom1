@@ -56,7 +56,7 @@ except ImportError:
     pytds = None
 
 APP_TITULO = "Reprocesador de tramas"
-VERSION = "2.9.2"                  # cambio 2.9.2 (03/12/2026): al restaurar con emitidos no baja filas que subieron; modo a mano devuelve el secuencial enseguida; regla CR en «anterior»; fila sugerida por el número de la BD; usuario del API cifrado y sin respaldo b64. 2.9.1: config y ofuscación desde satcom_core. 2.9: Basic del API con credenciales ofuscadas (probado en lab: en claro da 401) y HTTP 200 sin número fiscal cuenta como error
+VERSION = "2.9.3"                  # cambio 2.9.2 (03/12/2026): al restaurar con emitidos no baja filas que subieron; modo a mano devuelve el secuencial enseguida; regla CR en «anterior»; fila sugerida por el número de la BD; usuario del API cifrado y sin respaldo b64. 2.9.1: config y ofuscación desde satcom_core. 2.9: Basic del API con credenciales ofuscadas (probado en lab: en claro da 401) y HTTP 200 sin número fiscal cuenta como error
 # cambio v2.8: Configurar del API se llena con UsuarioAPI/ClaveAPI/ApiUrl del mySatcom.config
 # cambio v2.7: el envío con secuencial ya no se cuelga (espera de bloqueo acotada y aviso de quién bloquea)
 # cambio v2.6: la prueba del API ubica el puerto donde responde FLIP (lab: 9011 era ApiV5)
@@ -2107,6 +2107,16 @@ def numero_de_comprobante(txt) -> str:
         return ""
     ultimo = m[-1][-10:] if len(m[-1]) == 20 else m[-1]
     return str(int(ultimo))
+
+
+def ente_ya_lo_tiene(mensaje):
+    """nuevo v2.9.3: (causa, accion) del catalogo del Doctor si el mensaje del ente dice que reenviar no sirve o duplica
+    (ya autorizado, NC sin referencia valida, etc.); None si no aplica o no esta el Doctor."""
+    try:
+        import doctor_tramas
+    except Exception:
+        return None
+    return doctor_tramas.no_reenviar(str(mensaje or ""))
 
 
 def cr_consecutivo_usado(mensaje):
@@ -5410,6 +5420,9 @@ class DialogoSecuencialManual(Dialogo):
                 avisos.append("Costa Rica: Hacienda ya tiene este consecutivo; no se reusa: reemitir con uno nuevo "
                               "(Reemisión CR)")
                 nivel = "err"
+            if not nivel and ente_ya_lo_tiene(d["it"].get("detalle_proceso")):   # nuevo v2.9.3: catalogo no_reenviar
+                avisos.append("el ente ya lo tiene o reenviar no sirve: " + ente_ya_lo_tiene(d["it"].get("detalle_proceso"))[0][:110])
+                nivel = "warn"
             if not nivel:
                 num = int(d["num"])
                 if len(usados.get((fila_, num), [])) > 1:

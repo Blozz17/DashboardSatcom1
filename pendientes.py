@@ -12,6 +12,10 @@ Ecuador, Costa Rica, Colombia y Bolivia. La idea es que Julián no tenga que dec
          - opcional: los no autorizados de la web de mySatcom (lógica de Reproceso web);
          - v1.2: en un servidor Simphony, los cheques rechazados o sin respuesta (lógica del Revisor de Simphony);
          - v1.2: numeración o resolución por agotarse o vencer (antes de que deje de facturar).
+         - v1.3: en el CAPS de Simphony (appsettings del Api Integraciones), fiscalDB.TRANSACCION_FE (TF_ESTADO 1/-1/6,
+           Rechazado/Error, En proceso > 6 h) y las carpetas NoAuthorizedRequerimientosSAT / NoAuthorizedPayloads
+           cruzadas con fiscalDB. Solo TF_ESTADO 1/-1 con el requerimiento completo se reenvía en el mismo OK
+           (ProcesarComprobantesPendientes por TF_NUM: mismo número y clave, no gasta secuencial); el resto, a revisar.
     2. AGRUPA por causa (ID inválido, timeout del SP, rechazo del ente, nunca llegó, configuración...).
     3. PROPONE la corrección según el país:
          Ecuador: el mismo secuencial.   Costa Rica: rechazado por Hacienda -> consecutivo nuevo (Reemisión CR, testing
@@ -47,7 +51,7 @@ from datetime import datetime, timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-VERSION = "1.2"                                          # cambio 03/12/2026 (1.2.1, la cadena sigue en 1.2 porque una prueba la fija): también lee el portal mySatcom (errores, rechazos y recibidos sin respuesta hace 6 h), sin enviar solo. 1.2 02/12/2026 (noche): «¿Quedaron?» a los 1, 3 y 6 minutos del reenvío; seguimiento (nuevos / resueltos / días que lleva), informe HTML, firma; correo de cierre para el cliente (cierre.py). 1.1: blindaje (revisa justo antes de enviar, nunca sube un secuencial, devuelve enseguida, se detiene ante lo raro). 1.0: rediseño
+VERSION = "1.3"                                          # 09/12/2026 (tickets de reprocesos): causas ventana_fecha y direccion_cr, TLS del ente cuenta como sin conexión. 09/12/2026 (tickets Zoho): causas cuis_bo y sin_detalles, folio_cero distingue timeout; la cadena se queda en 1.3 porque test_noche la fija. 07/12/2026: la cadena pasa a 1.3 (antes se dejaba en 1.2 por una prueba; prueba actualizada). Cambio 05/12/2026 (1.3): Simphony en el CAPS: fiscalDB y NoAuthorized* en Pendientes, reenvío por TF_NUM en el mismo OK (Julian 05/12: «reenviar los seguros, resto a revisar»). Antes: cambio 03/12/2026 (1.2.1, la cadena sigue en 1.2 porque una prueba la fija): también lee el portal mySatcom (errores, rechazos y recibidos sin respuesta hace 6 h), sin enviar solo. 1.2 02/12/2026 (noche): «¿Quedaron?» a los 1, 3 y 6 minutos del reenvío; seguimiento (nuevos / resueltos / días que lleva), informe HTML, firma; correo de cierre para el cliente (cierre.py). 1.1: blindaje (revisa justo antes de enviar, nunca sube un secuencial, devuelve enseguida, se detiene ante lo raro). 1.0: rediseño
 
 try:
     import satcom_sesion as SS
@@ -75,12 +79,14 @@ A_OPERA = "opera"            # reenviar desde Opera (Folio History): nunca lleg�
 A_PERFIL = "perfil_opera"    # corregir el perfil en Opera y reenviar
 A_NO = "no_reenviar"         # el ente ya lo tiene / lo procesa
 A_REVISAR = "revisar"        # a mano, con la causa y qué hacer
-AUTOMATICAS = (A_MISMO, A_NUEVO, A_WEB)
+A_SIMPHONY = "simphony_tfnum"   # nuevo 1.3: Simphony, ProcesarComprobantesPendientes por TF_NUM (mismo número y clave)
+AUTOMATICAS = (A_MISMO, A_NUEVO, A_WEB, A_SIMPHONY)     # cambio 1.3: + A_SIMPHONY
 
 TITULO_ACCION = OrderedDict([
     (A_MISMO, "Reenviar con su mismo número"),
     (A_NUEVO, "Reenviar con número nuevo (avanza el secuencial)"),
     (A_WEB, "Reprocesar en la web de mySatcom"),
+    (A_SIMPHONY, "Simphony: reenviar con su mismo número y clave (por TF_NUM)"),     # nuevo 1.3
     (A_CR, "Reemisión Costa Rica (consecutivo nuevo, testing primero)"),
     (A_OPERA, "Reenviar desde Opera (Folio History)"),
     (A_PERFIL, "Corregir el perfil en Opera y reenviar"),
@@ -93,16 +99,27 @@ CAUSAS = [
     # nuevo (HRSJ 03/12/2026): errores de los SP de FLIP (log_tramas_flip estado 3) que no llegan al ente ni toman número
     ("id_repetido", "id_apiclient repetido: el SP trae dos filas",
      r"subconsulta ha devuelto m[aá]s de un valor|subquery returned more than 1 value", False),
-    ("folio_cero", "Sin datos de resumen (¿folio en cero?)", r"Sin datos de resumen", False),
+    # nuevo 1.4 (tickets Zoho 09/12/2026): CUIS de Bolivia, factura sin detalles; «Sin datos de resumen» con palabras de timeout es timeout
+    ("cuis_bo", "Bolivia: CUIS del punto inválido o vencido (913)",
+     r"\b913\b.{0,60}CUFD|CUFD.{0,60}\b913\b|CUIS.{0,40}(inv[aá]lid|vencid)|C[OÓ]DIGO [UÚ]NICO DE INICIO DE SISTEMA", False),
+    ("sin_detalles", "La factura no tiene detalles",
+     r"sin detalles|no tiene detalles|no devuelve detalles", False),
+    # nuevo 1.4 (tickets de reprocesos 09/12/2026): control de fecha de reproceso (EC) y dirección inválida (CR)
+    ("ventana_fecha", "Ecuador: reproceso fuera de la fecha permitida (venció la ventana de 24 h)",
+     r"EmisoresNoValidaFechaProcesoEC|fecha de emisi[oó]n.{0,80}(anterior|no (est[aá] )?permit|fuera de|control)", False),
+    ("direccion_cr", "Costa Rica: dirección del receptor inválida",
+     r"direcci[oó]n.{0,80}inv[aá]lid|(provincia|cant[oó]n|distrito).{0,60}(inv[aá]lid|no (existe|v[aá]lid|corresponde))", True),
+    ("folio_cero", "Sin datos de resumen (¿folio en cero o timeout del SP?)",
+     r"(?is)^(?!.*(time\s*out|timed\s*out|tiempo de espera|Execution Timeout)).*Sin datos de resumen", False),
     ("timeout", "Timeout del SP o del API",
      r"time\s*out|timed\s*out|tiempo de espera|Execution Timeout|CommandTimeout|SqlException.*-2\b", False),
     ("conexion", "Sin conexión con el ente o el API",
-     r"ErrorEnvio|ErrorConexion|no se pudo conectar|servicio no disponible|connection|"
+     r"ErrorEnvio|ErrorConexion|no se pudo conectar|servicio no disponible|connection|trust relationship|SSL/TLS|"
      r"conexi[oó]n|\b50[234]\b|unreachable|desconexi[oó]n", False),       # Sara r4: Colombia Error/ErrorEnvio/cola = mismo
     ("identificacion", "Identificación del receptor inválida",
      r"identificaci[oó]n.{0,40}inv[aá]lid|n[uú]mero de identificaci|tipo de identificaci|"
      r"(NIT|RUC|c[eé]dula|DNI|pasaporte).{0,30}(inv[aá]lid|incorrect|no v[aá]lid)", False),
-    ("secuencia", "Error al asignar el número", r"secuencia|secuencial|consecutivo|rango.{0,20}(agotad|venc)", False),
+    ("secuencia", "Error al asignar el número", r"secuencia|secuencial|consecutivo|rango.{0,20}(agotad|venc)|rango de numeraci", False),
     ("validacion", "El JSON o la trama no pasó la validación",
      r"json validation|validaci[oó]n|estructura|schema|cvc-|deserializ|formato", False),
     ("rechazo", "Rechazado por el ente fiscal",
@@ -249,10 +266,28 @@ def regla_pais(pais, causa, llego, tiene_numero=True, origen="bd"):
         return A_OPERA, ("El id_apiclient de este envío ya lo usó otro folio de otra fecha: los SP leen flip_* solo por "
                          "ese id y traen dos filas. No es del SP ni toma número: reenviar el folio desde Opera (Cashiering > "
                          "Folio History) y escalar a Satcom (API.OFIS.FLIP repite el id). Ver en Diagnóstico de SP.")
-    if causa == "folio_cero":                            # nuevo (HRSJ 03/12/2026)
+    if causa == "cuis_bo":                               # nuevo 1.4 (tickets Zoho 09/12/2026)
+        return A_REVISAR, ("Bolivia 913: el CUIS del punto de venta es inválido o venció, por eso el SIN no da el CUFD. "
+                           "Reenviar antes de arreglar el CUIS no sirve: registrar un CUIS válido para ese punto y "
+                           "luego reprocesar lo pendiente del punto con fecha de emisión actualizada.")
+    if causa == "ventana_fecha":                         # nuevo 1.4 (tickets de reprocesos 09/12/2026)
+        return A_REVISAR, ("Ecuador: mySatcom no crea comprobantes con fecha anterior a hoy (control EmisoresNoValidaFechaProcesoEC, "
+                           "6.5.2/6.5.3). Primero consultar al SRI: si ya lo autorizó, no hay nada que reprocesar. Si no, cambiar la "
+                           "fecha de emisión a hoy y borrar la clave de acceso, o pedir a Satcom que habilite ese emisor y esa fecha. "
+                           "Nunca reenviarlo tal cual: vuelve a fallar.")
+    if causa == "direccion_cr":                          # nuevo 1.4
+        if pais == "CR":
+            return A_CR, ("Hacienda rechazó la dirección del receptor (provincia, cantón o distrito). Corregirla o dejarla vacía y "
+                          "reemitir con consecutivo nuevo (Reemisión CR, testing primero). Nunca reenviar con el mismo número.")
+        return A_REVISAR, "Rechazo por dirección del receptor: revisar el país antes de reemitir."
+    if causa == "sin_detalles":                          # nuevo 1.4
+        return A_REVISAR, ("La factura sale sin líneas: casi siempre un TrxCode de ESE folio no tiene bucket. Abrirla en "
+                           "Diagnóstico de SP (parte detalles) y revisar el Mapa de buckets. No se sube sin líneas.")
+    if causa == "folio_cero":                            # nuevo (HRSJ 03/12/2026); 1.4: también puede ser timeout del SP
         return A_REVISAR, ("Abrir el folio en Diagnóstico de SP: si es un folio en cero (flip_totalinfo.grossamount = 0) "
-                           "no hay nada que facturar y no se reprocesa; si tenía cargos, el SP de comprobante no los "
-                           "encontró (revisar buckets/SP).")
+                           "no hay nada que facturar y no se reprocesa; si tenía cargos, puede ser que el SP tardó y "
+                           "cortó por timeout (ver los segundos de cada SP) o que no encontró los cargos (buckets/SP). "
+                           "Si fue timeout, reenviar desde la BD con el mismo número y fecha de emisión.")
     if causa == "identificacion":
         return A_PERFIL, ("Corregir el tipo o número de identificación en el perfil de Opera (sin guiones ni puntos; "
                           "extranjero con pasaporte) y reenviar el folio.")
@@ -292,7 +327,8 @@ def regla_pais(pais, causa, llego, tiene_numero=True, origen="bd"):
 
 def riesgos(accion):
     """Lo que no se puede deshacer de una acción automática."""
-    return {A_MISMO: ("produccion",), A_NUEVO: ("produccion", "secuencial"), A_WEB: ("produccion",)}.get(accion, ())
+    return {A_MISMO: ("produccion",), A_NUEVO: ("produccion", "secuencial"), A_WEB: ("produccion",),
+            A_SIMPHONY: ("produccion",)}.get(accion, ())             # cambio 1.3: Simphony por TF_NUM
 
 
 def _horas_desde(fecha, ahora=None):
@@ -572,6 +608,10 @@ def resumen_riesgo(pendientes):
         lineas.append("%d se envían a PRODUCCIÓN con número nuevo: AVANZA el secuencial de su punto." % c[A_NUEVO])
     if c[A_WEB]:
         lineas.append("%d se corrigen y reprocesan en la web de mySatcom (PRODUCCIÓN)." % c[A_WEB])
+    if c[A_SIMPHONY]:                                    # nuevo 1.3
+        lineas.append("%d de Simphony se reenvían a PRODUCCIÓN por el Api Integraciones con su mismo número y clave "
+                      "(por TF_NUM: no gasta secuencial). Antes de cada uno se vuelve a leer la fila; ante cualquier "
+                      "resultado raro se detiene todo." % c[A_SIMPHONY])
     return auto, lineas
 
 
@@ -949,6 +989,214 @@ def detectar_simphony(documents=None, dias=7, log=print, ahora=None):
     return out
 
 
+# --------------------------------------------------------------------------
+# nuevo 1.3 (05/12/2026, CLAUDE.md §12.6): Simphony en el CAPS: fiscalDB y carpetas NoAuthorized*
+# --------------------------------------------------------------------------
+CARPETA_SIMPHONY = r"(?i)noauthor|^error"        # de rutas_pendientes, solo las del Api Integraciones (no el FTP)
+MAX_ARCHIVOS_SIMPHONY = 1500                     # el CAPS es lento: los más nuevos primero
+MAX_CRUCES_SIMPHONY = 300                        # archivos que se cruzan con fiscalDB en una búsqueda
+
+TITULOS_SIMPHONY = {
+    "simphony_reenviar": ("Simphony: error o pendiente con el requerimiento completo",
+                          "TF_ESTADO 1 o -1 con el requerimiento armado y numerado: se reenvía por el Api Integraciones "
+                          "(ProcesarComprobantesPendientes por TF_NUM) con su mismo número y clave; no gasta secuencial."),
+    "simphony_ingresado": ("Simphony: quedó Ingresado (TF_ESTADO 6), el servicio no lo toma",
+                           "Reprocesarlo en el Reprocesador Simphony (Diagnóstico): ahí se protege el secuencial y se "
+                           "decide si va con su número o uno nuevo. Pendientes no lo manda por PruebaV2."),
+    "simphony_en_proceso": ("Simphony: sin respuesta del ente hace más de 6 h (En proceso)",
+                            "Consultarlo en el portal mySatcom antes de hacer nada: puede estar autorizado."),
+    "simphony_error_comprobante": ("Simphony: TF_ESTADO 0 pero el comprobante dice Error",
+                                   "Confirmar en el portal; si nunca llegó al ente, Reenvío avanzado con el mismo número."),
+    "simphony_rechazo": ("Simphony: rechazado por el ente",
+                         "Corregir el documento y reprocesarlo en el Reprocesador Simphony (la regla del país dice "
+                         "si va con su número o uno nuevo)."),
+    "simphony_sin_trama": ("Simphony: sin requerimiento o requerimiento incompleto",
+                           "Reprocesar el payload en el Reprocesador Simphony (Diagnóstico); puede gastar secuencial."),
+    "simphony_bucle": ("Simphony: el servicio ya lo reintentó muchas veces",
+                       "Reenviarlo igual no lo arregla: revisar la causa en el Reprocesador Simphony."),
+    "simphony_carpeta": ("Simphony: en NoAuthorized* y no figura autorizado en fiscalDB",
+                         "Buscarlo en el Reprocesador Simphony (pestaña «2 · Buscar en carpetas») y reprocesarlo desde "
+                         "ahí, que protege el secuencial. Confirmar antes en el portal que no esté autorizado."),
+}
+
+
+def _causa_simphony(fila, d):
+    """La causa (clave de TITULOS_SIMPHONY) de una fila de TRANSACCION_FE ya decidida con el Reprocesador."""
+    estado = str((fila or {}).get("estado") if (fila or {}).get("estado") is not None else "").strip()
+    ec = str((fila or {}).get("estado_comprobante") or "")
+    motivo = str((d or {}).get("motivo") or "")
+    if re.search(r"(?i)reintento", motivo) and "OJO" in motivo:
+        return "simphony_bucle"
+    if (d or {}).get("camino") == "REENVIAR":
+        return "simphony_reenviar"
+    if re.search(r"(?i)rechaz", ec + " " + motivo):
+        return "simphony_rechazo"
+    if re.search(r"(?i)en proceso", ec):
+        return "simphony_en_proceso"
+    if estado == "0" and re.search(r"(?i)^\s*error", ec):
+        return "simphony_error_comprobante"
+    if estado == "6":
+        return "simphony_ingresado"
+    return "simphony_sin_trama"
+
+
+def de_fiscaldb(decididos, pais=""):
+    """Pendientes desde filas de TRANSACCION_FE ya decididas: [(fila, decision de RS.decidir)]. Función pura.
+    Solo REENVIAR (TF_ESTADO 1/-1 con el requerimiento completo, sin bucle) es automático (A_SIMPHONY); Costa Rica
+    rechazada va a la lista de Reemisión CR; lo demás a revisar con el motivo del Reprocesador."""
+    out = []
+    for fila, d in decididos:
+        fila, d = fila or {}, d or {}
+        if d.get("camino") == "NADA" and not re.search(r"(?i)rechaz|error|en proceso|sin significado",
+                                                        str(d.get("motivo") or "")):
+            continue                                     # ya autorizado: no es pendiente
+        causa = _causa_simphony(fila, d)
+        p_doc = fila.get("pais") or pais
+        ec = str(fila.get("estado_comprobante") or "").strip()
+        msg = " · ".join(x for x in (ec, re.sub(r"\s+", " ", str(fila.get("mensaje") or ""))[:200],
+                                     str(fila.get("rechazo") or "")[:160]) if x) or "TF_ESTADO %s" % fila.get("estado")
+        p = pendiente("fiscaldb", "SIMPHONY FISCALDB", msg, str(fila.get("estado") or ""), p_doc,
+                      id="TF:%s" % fila.get("tf_num"), numero=fila.get("numero") or "", bill=fila.get("cheque") or "",
+                      fecha=str(fila.get("fecha") or fila.get("fecha_respuesta") or ""),
+                      tf_num=fila.get("tf_num"), motivo=d.get("motivo", ""))
+        titulo, expl = TITULOS_SIMPHONY[causa]
+        accion = A_SIMPHONY if causa == "simphony_reenviar" else A_REVISAR
+        if causa == "simphony_rechazo" and p["pais"] == "CR":
+            accion, expl = A_CR, ("Costa Rica: Hacienda no acepta el mismo consecutivo; reemitir con consecutivo nuevo "
+                                  "(Reemisión CR, testing primero) o reservarlo en Secuencial del Reprocesador Simphony.")
+        p.update(causa=causa, titulo_causa=titulo, llego=None, accion=accion, explicacion=expl,
+                 riesgos=list(riesgos(accion)))
+        out.append(p)
+    return out
+
+
+def _autorizado_simphony(fila):
+    """True si la fila de TRANSACCION_FE dice que ya salió bien (TF_ESTADO 0 sin rechazo, error ni «en proceso»)."""
+    if not fila or str(fila.get("estado")).strip() != "0":
+        return False
+    return not re.search(r"(?i)rechaz|^\s*error|en proceso|recibid", str(fila.get("estado_comprobante") or ""))
+
+
+def de_carpetas_simphony(docs, buscar_fila, ya=(), dias=7, ahora=None):
+    """Pendientes desde los archivos de NoAuthorized* (resultado de RS.escanear). buscar_fila(valor) -> fila de
+    TRANSACCION_FE o None. Se saltan: los más viejos que 'dias', los que fiscalDB ya tiene autorizados y los TF_NUM
+    que ya salieron por fiscalDB ('ya'). Un pendiente por factura o cheque (payload y requerimiento juntos)."""
+    ya = {str(x) for x in ya}
+    grupos = OrderedDict()
+    for doc in docs:
+        h = _horas_desde(doc.get("fecha_archivo"), ahora)
+        if h is not None and h > 24 * max(int(dias or 1), 1):
+            continue
+        clave = str(doc.get("factura") or doc.get("cheque") or "").strip()
+        if not clave:
+            clave = os.path.splitext(doc.get("archivo") or "")[0]
+        grupos.setdefault(clave, []).append(doc)
+    out = []
+    for clave, ds in list(grupos.items())[:MAX_CRUCES_SIMPHONY]:
+        fila = None
+        for v in [clave] + [d.get("cheque") for d in ds if d.get("cheque") and d.get("cheque") != clave]:
+            try:
+                fila = buscar_fila(v)
+            except Exception:
+                fila = None
+            if fila:
+                break
+        if fila and (_autorizado_simphony(fila) or str(fila.get("tf_num")) in ya):
+            continue
+        d0 = ds[0]
+        donde = ", ".join(sorted({os.path.basename(str(d.get("carpeta") or "").rstrip("\\/")) for d in ds}))
+        msg = "En %s (%s)%s" % (donde, ", ".join(d.get("archivo", "") for d in ds[:2]),
+                                "; en fiscalDB: TF_ESTADO %s %s" % (fila.get("estado"), fila.get("estado_comprobante") or "")
+                                if fila else "; no está en fiscalDB")
+        titulo, expl = TITULOS_SIMPHONY["simphony_carpeta"]
+        p = pendiente("simphony_carpeta", "SIMPHONY CARPETA", msg, "", "",
+                      id=os.path.basename(d0.get("ruta") or d0.get("archivo") or ""),
+                      numero=d0.get("factura") or "", bill=d0.get("cheque") or "", fecha=d0.get("fecha_archivo") or "",
+                      archivos=[d.get("ruta") for d in ds], tf_num=(fila or {}).get("tf_num"))
+        p.update(causa="simphony_carpeta", titulo_causa=titulo, llego=None, accion=A_REVISAR, explicacion=expl,
+                 riesgos=[])
+        out.append(p)
+    return out
+
+
+def contexto_simphony(ruta_appsettings=None):
+    """Lo que hace falta para fiscalDB y el Api Integraciones del CAPS, o None si este equipo no lo tiene."""
+    try:
+        import reprocesador_simphony as RS
+    except Exception:
+        return None
+    ruta = ruta_appsettings or RS.RUTA_APPSETTINGS
+    if not os.path.isfile(ruta):
+        return None
+    cfg = RS.leer_appsettings(ruta)
+    return dict(cfg=cfg, base=cfg.get("url_api") or "http://localhost:8098/", cn=None, pais="", pais_iso="")
+
+
+def detectar_simphony_bd(ctx=None, dias=7, log=print, ahora=None):
+    """Lo pendiente en fiscalDB y en NoAuthorized* del CAPS (solo lectura). Devuelve (pendientes, ctx); ctx queda con
+    la conexión para el envío y la verificación. ([], None) si no hay appsettings del Api Integraciones."""
+    import reprocesador_simphony as RS
+    ctx = ctx or contexto_simphony()
+    if not ctx:
+        return [], None
+    if ctx.get("cn") is None:
+        log("Conectando a fiscalDB del Api Integraciones…")
+        ctx["cn"] = RS.conectar(ctx["cfg"]["conn"])
+    cn = ctx["cn"]
+    codigo = RS.pais_de_bd(cn)
+    ctx["pais"] = str(codigo or "")
+    ctx["pais_iso"] = RS.ISO_PAIS.get(codigo, "") if codigo else ""
+    log("Leyendo fiscalDB.TRANSACCION_FE (últimos %d días)…" % dias)
+    probs = RS.problemas_fiscaldb(cn, dias)
+    if probs:
+        log("   " + RS.resumen_problemas(probs))
+    decididos = []
+    for pr in probs:
+        fila = RS.leer_filas(cn, "TF:%s" % pr["tf_num"]) or dict(pr, trama="", payload="")
+        fila["pais"] = RS.pais_del_documento(fila.get("trama") or "") or ctx["pais_iso"]
+        decididos.append((fila, RS.decidir(fila, ctx["pais"] or "cr")))
+    out = de_fiscaldb(decididos, ctx["pais_iso"])
+    log("   %d en fiscalDB (%d se reenvían por TF_NUM)" % (len(out), sum(p["accion"] == A_SIMPHONY for p in out)))
+    try:
+        rutas = [(e, r) for e, r in RS.rutas_pendientes(ctx["cfg"])
+                 if re.search(CARPETA_SIMPHONY, os.path.basename(r.rstrip("\\/"))) and os.path.isdir(r)]
+        if rutas:
+            log("Revisando %s…" % ", ".join(sorted({os.path.basename(r) for _e, r in rutas})))
+            docs = RS.escanear(rutas, limite=MAX_ARCHIVOS_SIMPHONY, max_archivos=MAX_ARCHIVOS_SIMPHONY)
+            car = de_carpetas_simphony(docs, lambda v: RS.leer_filas(cn, v), ya=[p.get("tf_num") for p in out],
+                                       dias=dias, ahora=ahora)
+            out += car
+            log("   %d en carpetas NoAuthorized* sin autorizar" % len(car))
+    except Exception as ex:
+        log("   no se pudieron revisar las carpetas NoAuthorized*: %s" % str(ex)[:160])
+    return out, ctx
+
+
+def _reenviar_simphony(RS, ctx, p, log=print):
+    """Un pendiente A_SIMPHONY: vuelve a leer la fila; si sigue para REENVIAR, ProcesarComprobantesPendientes por
+    TF_NUM. Devuelve (resultado, seguir)."""
+    fila = RS.leer_filas(ctx["cn"], "TF:%s" % p["tf_num"])
+    d = RS.decidir(fila, ctx.get("pais") or "cr") if fila else {"camino": "", "motivo": "ya no está en TRANSACCION_FE"}
+    if d.get("camino") != "REENVIAR" or "OJO" in str(d.get("motivo") or ""):
+        return "NO ENVIADO: cambió desde la búsqueda (%s)" % str(d.get("motivo") or "")[:160], True
+    r = RS.reenviar_pendientes(ctx["base"], [p["tf_num"]])
+    texto = re.sub(r"\s+", " ", str(r.get("texto") or ""))[:160]
+    if r.get("http") != 200:
+        return "ERROR HTTP %s: %s (revisar en el portal antes de reintentar)" % (r.get("http"), texto), False
+    return "HTTP 200 · reenviado por TF_NUM %s%s" % (p["tf_num"], (": " + texto) if texto else ""), True
+
+
+def veredicto_simphony(fila):
+    """(marca, texto) de un reenviado de Simphony mirando su fila de TRANSACCION_FE."""
+    if _autorizado_simphony(fila):
+        return MARCA_OK, MARCA_OK + (" (%s)" % fila.get("numero") if fila.get("numero") else "")
+    estado = str((fila or {}).get("estado")).strip()
+    if fila and (estado == "1" or re.search(r"(?i)rechaz|^\s*error", str(fila.get("estado_comprobante") or ""))):
+        return MARCA_ERROR, "%s: %s" % (MARCA_ERROR, re.sub(r"\s+", " ", "%s %s" % (
+            fila.get("estado_comprobante") or "", fila.get("mensaje") or ""))[:160].strip() or "TF_ESTADO 1")
+    return MARCA_ESPERA, MARCA_ESPERA
+
+
 def detectar_web(base, usuario, clave, emisor, pais, desde, hasta, log=print):
     """No autorizados de la web de mySatcom (Reproceso web). Devuelve (pendientes, cliente)."""
     import reproceso_web as RW
@@ -1107,7 +1355,7 @@ def _enviar_uno(RP, conn, cli, sec, p, log):
                 % (llave, str(ex)[:120]))
 
 
-def aplicar(conn, cli, pendientes, sec, log=print, cliente_web=None, carpeta=""):
+def aplicar(conn, cli, pendientes, sec, log=print, cliente_web=None, carpeta="", simphony=None):
     """Envía los pendientes automáticos. Devuelve {llave: resultado}. Requiere el OK previo (lo pide la ventana).
     v1.1: primero los de número nuevo (con los secuenciales sin tocar), después los de su mismo número con copia de
     la tabla y devolución inmediata; ante el primer resultado raro se detiene todo."""
@@ -1173,6 +1421,22 @@ def aplicar(conn, cli, pendientes, sec, log=print, cliente_web=None, carpeta="")
             res[_llave(p)] = r.get("resultado", "") or r.get("accion", "")
         except Exception as ex:
             res[_llave(p)], seguir = "ERROR: %s" % str(ex)[:200], False
+    simph = sorted([p for p in pendientes if p["accion"] == A_SIMPHONY and p.get("tf_num")],   # nuevo 1.3
+                   key=lambda p: (_orden_envio(p), int(p["tf_num"])))
+    if simph:
+        import reprocesador_simphony as RS
+    for p in simph:
+        if not seguir:
+            res[_llave(p)] = "NO ENVIADO: se detuvo por el error anterior"
+            continue
+        if not simphony or simphony.get("cn") is None:
+            res[_llave(p)] = "NO ENVIADO: sin conexión a fiscalDB"
+            continue
+        try:
+            res[_llave(p)], seguir = _reenviar_simphony(RS, simphony, p, log)
+        except Exception as ex:
+            res[_llave(p)], seguir = "ERROR: %s (puede que sí haya salido: revisar en el portal)" % str(ex)[:200], False
+        log("TF_NUM %s (cheque %s) -> %s" % (p["tf_num"], p["bill"], res[_llave(p)]))
     return res
 
 
@@ -1186,7 +1450,8 @@ def enviados(pendientes, resultados):
     out = []
     for p in pendientes:
         r = str((resultados or {}).get(_llave(p), "") or "")
-        if r.startswith("HTTP") and MARCA_OK not in r and MARCA_ERROR not in r and p.get("id_externo"):
+        if r.startswith("HTTP") and MARCA_OK not in r and MARCA_ERROR not in r and (
+                p.get("id_externo") or (p.get("accion") == A_SIMPHONY and p.get("tf_num"))):   # cambio 1.3
             out.append(p)
     return out
 
@@ -1215,14 +1480,18 @@ def veredicto_reenvio(p, ya_ok, ultimo):
     return MARCA_ESPERA, MARCA_ESPERA
 
 
-def verificar_reenvios(conn, pendientes, resultados, log=print):
+def verificar_reenvios(conn, pendientes, resultados, log=print, simphony=None):
     """Agrega a cada resultado HTTP… cómo quedó (« · QUEDÓ AUTORIZADO» / « · SIGUE CON ERROR: …»). Devuelve
     (autorizados, con_error, esperando). Solo lectura; un folio que no se pudo mirar queda esperando."""
     ok = mal = espera = 0
     for p in enviados(pendientes, resultados):
         k = _llave(p)
         try:
-            marca, texto = veredicto_reenvio(p, ya_emitido(conn, p["id_externo"]), ultimo_intento(conn, p["id_externo"]))
+            if p.get("accion") == A_SIMPHONY:            # nuevo 1.3: la fila de TRANSACCION_FE
+                import reprocesador_simphony as RS
+                marca, texto = veredicto_simphony(RS.leer_filas(simphony["cn"], "TF:%s" % p["tf_num"]))
+            else:
+                marca, texto = veredicto_reenvio(p, ya_emitido(conn, p["id_externo"]), ultimo_intento(conn, p["id_externo"]))
         except Exception as ex:
             marca, texto = MARCA_ESPERA, MARCA_ESPERA
             log("   no se pudo mirar %s: %s" % (p.get("numero") or p.get("id_externo"), str(ex)[:120]))
@@ -1230,7 +1499,7 @@ def verificar_reenvios(conn, pendientes, resultados, log=print):
         resultados[k] = base + " · " + texto
     for p in pendientes:                                  # la cuenta es de todo el envío, no solo de esta vuelta
         r = str((resultados or {}).get(_llave(p), "") or "")
-        if r.startswith("HTTP") and p.get("id_externo"):
+        if r.startswith("HTTP") and (p.get("id_externo") or p.get("accion") == A_SIMPHONY):   # cambio 1.3
             ok, mal = ok + (MARCA_OK in r), mal + (MARCA_ERROR in r)
             espera += MARCA_OK not in r and MARCA_ERROR not in r
     return ok, mal, espera
@@ -1353,6 +1622,7 @@ def gui(ejecutar=True, folios=None, dias=None):
             self.setWindowTitle("Pendientes  v%s" % VERSION)
             self.setMinimumSize(980, 680)
             self.pend, self.grupos, self.conn, self.api, self.cli_web, self.resultados = [], [], None, {}, None, {}
+            self.simph = None                            # nuevo 1.3: fiscalDB y Api Integraciones del CAPS
             self.carpeta = ""
             self.folios, self.todos = [f for f in (folios or []) if str(f).strip()], []
             self.p = Puente()
@@ -1509,7 +1779,14 @@ def gui(ejecutar=True, folios=None, dias=None):
                     simph = []
                     self.decir("   no se pudo revisar Simphony: %s" % str(ex)[:160])
                 pend += simph
-                if not cfg and not web and not simph:
+                ctx_s = None
+                try:                                     # nuevo 1.3: fiscalDB y NoAuthorized* del Api Integraciones
+                    p, ctx_s = detectar_simphony_bd(contexto_simphony(), dias, log=self.decir)
+                    pend += p
+                except Exception as ex:
+                    self.decir("   no se pudo revisar fiscalDB de Simphony: %s" % str(ex)[:160])
+                self.simph = ctx_s
+                if not cfg and not web and not simph and not ctx_s:
                     raise ValueError("Elige el mySatcom.config del cliente (o marca la web con usuario y clave).")
                 return pend, cli_web
 
@@ -1598,7 +1875,7 @@ def gui(ejecutar=True, folios=None, dias=None):
 
                 def enviar():
                     return aplicar(self.conn, cli_api, auto, sec, log=self.decir, cliente_web=self.cli_web,
-                                   carpeta=self.carpeta)
+                                   carpeta=self.carpeta, simphony=self.simph)
 
                 def fin(res, e2):
                     if e2:
@@ -1616,7 +1893,7 @@ def gui(ejecutar=True, folios=None, dias=None):
                     except Exception:
                         pass
                     self.ver_grupo()
-                    if self.conn and enviados(self.pend, self.resultados):    # ¿quedaron? (solo lectura)
+                    if (self.conn or self.simph) and enviados(self.pend, self.resultados):    # ¿quedaron? (solo lectura)
                         self.decir("En 1 minuto miro si quedaron autorizados (solo lectura)…")
                         self._verificar(0)
                 self.en_hilo(enviar, fin)
@@ -1634,10 +1911,11 @@ def gui(ejecutar=True, folios=None, dias=None):
         def _verificar(self, i):
             """¿Quedaron?: a los 1, 3 y 6 minutos del envío mira cada reenviado en log_tramas_flip y lo anota en el resultado."""
             carpeta, pend, res, conn, parcial = self.carpeta, self.pend, self.resultados, self.conn, bool(self.folios)
+            simph = self.simph                           # nuevo 1.3
             espera = ESPERAS_VERIFICACION[i] - (ESPERAS_VERIFICACION[i - 1] if i else 0)
 
             def mirar():
-                return verificar_reenvios(conn, pend, res, log=self.decir)
+                return verificar_reenvios(conn, pend, res, log=self.decir, simphony=simph)
 
             def fin(r, e):
                 if self.resultados is not res:                 # hubo otra búsqueda: esta verificación ya no aplica
@@ -1801,6 +2079,10 @@ def main(argv=None):
                 conn, api = leer_config(cfg)
                 pend, ctx = detectar(conn, a.dias, api)
             pend += detectar_simphony(dias=a.dias)
+            try:                                         # nuevo 1.3: fiscalDB y NoAuthorized* del CAPS
+                pend += detectar_simphony_bd(contexto_simphony(), a.dias)[0]
+            except Exception as ex:
+                print("   no se pudo revisar fiscalDB de Simphony: %s" % str(ex)[:160])
         except Exception as ex:
             print("ERROR: %s" % ex)
             return 1

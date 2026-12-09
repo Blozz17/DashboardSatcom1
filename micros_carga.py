@@ -46,7 +46,7 @@ from datetime import datetime, timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-VERSION = "1.5"                                          # 01/12/2026: config real del sender (DB_SERVIDOR/DB_USER/DB_PWD,
+VERSION = "1.6"                                          # 01/12/2026: config real del sender (DB_SERVIDOR/DB_USER/DB_PWD,
 # dbSchema, tabla_actualizar, campo_actualizar, campo_filtrar; no confunde usuarioFESI/claveFESI) y guía de cómo entrar
 # (SQL Central > ODBC "Micros" > Interactive SQL), video 01/12/2026. v1.4: montos y fecha como texto + marca SATCOM_FIN:
 # el pegado con comas de Interactive SQL ("0,000,30,000") ya no se desarma. v1.3: lee DSN, usuario y clave del config del
@@ -351,11 +351,39 @@ def cheques_de_texto(texto):
     return out
 
 
+AVISO_TEXTO = ""   # ultimo aviso de codificacion de leer_texto (vacio si el archivo se leyo bien)
+_MOJIBAKE = re.compile("Ã[\u00a0-\u00bf]|Â[\u00a0-\u00bf]|â€")
+
+
+def leer_texto(ruta):
+    """Texto de un CSV/TXT de Micros. Las exportaciones de Interactive SQL (ISL) suelen salir en ANSI (cp1252) y no en UTF-8:
+    con errors='replace' las ñ y las tildes se vuelven '?' y el cruce por nombre falla sin avisar. Aquí se prueba UTF-8 estricto,
+    luego UTF-16 (BOM) y por último cp1252, y se deja el motivo en AVISO_TEXTO (también cuando hay doble codificación)."""
+    global AVISO_TEXTO
+    AVISO_TEXTO = ""
+    with open(ruta, "rb") as fh:
+        b = fh.read()
+    if b[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        AVISO_TEXTO = "El archivo está en UTF-16: se convirtió; guardarlo como UTF-8 evita sorpresas."
+        return b.decode("utf-16", "replace")
+    try:
+        txt = b.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        AVISO_TEXTO = ("El archivo no está en UTF-8 (probable exportación ISL en ANSI/cp1252): se leyó como cp1252. "
+                       "Revisar tildes y ñ; en Interactive SQL exportar con codificación UTF-8.")
+        return b.decode("cp1252", "replace")
+    if _MOJIBAKE.search(txt):
+        AVISO_TEXTO = ("El texto trae secuencias tipo 'Ã±' o 'Ã³': el archivo se guardó con doble codificación "
+                       "(UTF-8 leído como ANSI). Exportar de nuevo desde ISL con la codificación correcta.")
+    elif "\ufffd" in txt:
+        AVISO_TEXTO = "El archivo trae caracteres no válidos (�): probablemente se perdieron tildes o ñ al exportar."
+    return txt
+
+
 def leer_excel(ruta, hoja=None):
     """(nombre de hoja, [Cheque]). Si no se dice la hoja, toma la de 'CHK A CARGAR' (o la que tenga 'cargar' / 'chk')."""
     if not ruta.lower().endswith((".xlsx", ".xlsm")):
-        with open(ruta, encoding="utf-8-sig", errors="replace") as fh:
-            txt = fh.read()
+        txt = leer_texto(ruta)
         sep = max(("\t", ";", ","), key=txt.split("\n")[0].count)
         return os.path.basename(ruta), cheques_de_filas(list(csv.reader(txt.splitlines(), delimiter=sep)))
     hs = hojas_xlsx(ruta)
@@ -939,13 +967,16 @@ def main(argv=None):
     else:
         hoja, cheques = leer_excel(a.excel, a.hoja)
     print("Hoja '%s': %d cheque(s)" % (hoja, len(cheques)))
+    if AVISO_TEXTO:
+        print("AVISO: " + AVISO_TEXTO)
     sql = sql_micros(cheques)
     if a.sql:
         print(sql)
         return 0
     if a.resultado:
-        with open(a.resultado, encoding="utf-8-sig", errors="replace") as f:
-            filas = filas_de_pegado(f.read())
+        filas = filas_de_pegado(leer_texto(a.resultado))
+        if AVISO_TEXTO:
+            print("AVISO: " + AVISO_TEXTO)
     elif a.dsn:
         filas = filas_de_odbc(cheques, a.dsn, a.usuario, getpass.getpass("Clave de %s (vacío = sin clave): " % a.dsn))
     else:
@@ -1134,8 +1165,9 @@ def gui():
         def abrir_csv(self):
             r, _ = QFileDialog.getOpenFileName(self, "Resultado de Micros", "", "CSV / texto (*.csv *.txt *.tsv)")
             if r:
-                with open(r, encoding="utf-8-sig", errors="replace") as f:
-                    self.t_pegado.setPlainText(f.read())
+                self.t_pegado.setPlainText(leer_texto(r))
+                if AVISO_TEXTO:
+                    self.log("AVISO: " + AVISO_TEXTO)
 
         def _cruzar(self, filas):
             self.cruces = cruzar(self.cheques, filas)

@@ -1,6 +1,6 @@
 {
  "_leeme": "Reglas fiscales por pais que el Doctor de tramas (y por el, la aduana de Reprocesos) revisa antes de reenviar. Se editan aqui, sin tocar el codigo. tipo: presente | igual | distinto | prefijo | rango | edad_max_min | futura_min. pais: CO, EC, CR, PA, BO o * (todos). solo_no_autorizado: la regla no aplica a comprobantes ya autorizados. En titulo y detalle se puede usar {valor}, {prefijo}, {numero}, {inicio}, {fin}, {minutos}. fix: clave de correccion automatica del Doctor (opcional).",
- "version": 3,
+ "version": 19,
  "reglas": [
   {
    "id": "bo_sello_3min",
@@ -70,7 +70,7 @@
    "detalle": "Los entes rechazan fechas posteriores a la recepcion. Revisar la hora del servidor o del POS."
   }
  ],
- "_leeme_mensajes": "mensajes (nuevo v2, Doctor 1.13): catalogo de rechazos del ente fiscal. patron = expresion regular sobre el mensaje de rechazo; causa y accion = lo que muestra el Doctor y va al texto del cliente; fix = clave de correccion automatica del Doctor (opcional, debe existir); no_reenviar = true si reenviar duplica o empeora (Reprocesos lo deja en manual). Fuente: SARA (manual de mySatcom) y tickets. Se agregan sin tocar el codigo; los mensajes del codigo siguen valiendo.",
+ "_leeme_mensajes": "mensajes (nuevo v2, Doctor 1.13): catalogo de rechazos del ente fiscal. patron = expresion regular sobre el mensaje de rechazo; causa y accion = lo que muestra el Doctor y va al texto del cliente; fix = clave de correccion automatica del Doctor (opcional, debe existir); no_reenviar = true si reenviar duplica o empeora (Reprocesos lo deja en manual). Fuente: SARA (manual de mySatcom) y tickets. prevencion (nuevo v4, Doctor 1.18) = que hacer para que no se repita; sale en el texto al cliente. Se agregan sin tocar el codigo; los mensajes del codigo siguen valiendo.",
  "mensajes": [
   {
    "pais": "CO",
@@ -86,7 +86,15 @@
   },
   {
    "pais": "EC",
-   "patron": "\\b80\\b.{0,60}CLAVE|ESTRUCTURA DE (LA )?CLAVE",
+   "patron": "\\b58\\s*[-:]|\\b58\\b.{0,30}ESTRUCTURA DE (LA )?CLAVE",
+   "causa": "SRI 58: error en la estructura de la clave de acceso. En guias de remision casi siempre la fecha de inicio de transporte no coincide con la fecha de la clave (la de emision): el SRI las compara.",
+   "accion": "Igualar la fecha de inicio de transporte a la de emision, quitar ClaveAcceso y EstadoComprobante para que se regeneren y reprocesar con el mismo secuencial.",
+   "fix": "reproceso",
+   "prevencion": "Revisar en el ERP del cliente como asigna la fecha de inicio de transporte del establecimiento, para que no salga un dia distinto de la emision."
+  },
+  {
+   "pais": "EC",
+   "patron": "(?s)^(?!.*\\b58\\s*[-:]).*?(\\b80\\b.{0,60}CLAVE|ESTRUCTURA DE (LA )?CLAVE)",
    "causa": "SRI 80: la clave de acceso no tiene 49 digitos, no es numerica o viene vacia.",
    "accion": "Reprocesar sin ClaveAcceso para que mySatcom la regenere con 49 digitos y digito verificador correcto.",
    "fix": "reproceso"
@@ -96,7 +104,8 @@
    "patron": "clave.{0,40}(ya|previamente).{0,20}(recibid|registrad|existe)|consecutivo.{0,40}(duplicad|ya.{0,15}(utilizad|registrad))|numeraci[oó]n consecutiva.{0,300}ya existe en nuestras bases de datos|consecutivos? nuevos",
    "causa": "Hacienda CR: esa clave o consecutivo ya existe en sus bases de datos (aviso oficial: la numeracion consecutiva de los comprobantes electronicos no se puede reutilizar). No se reenvia con el mismo numero: lo unico es reemitir con consecutivo nuevo.",
    "accion": "Reemitir con consecutivo nuevo: adelantar el secuencial y volver a cargar la factura (Reemision CR, validando primero en pruebas). Si trae otro error, corregirlo antes.",
-   "no_reenviar": true
+   "no_reenviar": true,
+   "prevencion": "Nunca reintentar un comprobante rechazado con el mismo consecutivo; si el primer envio falla, corregir y reemitir con consecutivo nuevo."
   },
   {
    "pais": "CR",
@@ -150,7 +159,72 @@
    "pais": "BO",
    "patron": "cabecera.{0,80}(invalid child element|elemento secundario).{0,200}(expected|esperad).{0,20}'usuario'",
    "causa": "SIAT Bolivia: falta <usuario> en la cabecera. Pasa cuando el campo CAJERO de InformacionAdicional llega vacio desde Opera: el XSLT no arma <usuario> y el XSD lo exige antes de codigoDocumentoSector.",
-   "accion": "Poner el cajero en InformacionAdicional > Campo CAJERO > <Valor> (el usuario de Opera que cerro el folio) y reprocesar el INPUT en la web con el mismo numero (no llego al SIAT). Para que no se repita, revisar en Opera/FLIP que el cajero viaje en el folio."
+   "accion": "Poner el cajero en InformacionAdicional > Campo CAJERO > <Valor> (el usuario de Opera que cerro el folio) y reprocesar el INPUT en la web con el mismo numero (no llego al SIAT). Para que no se repita, revisar en Opera/FLIP que el cajero viaje en el folio.",
+   "prevencion": "Revisar en Opera/FLIP que el cajero viaje en el folio."
+  },
+  {
+   "pais": "CR",
+   "patron": "(?<![\\w.])-\\s?(17|38)(?![\\d.,])|identificaci[oó]n del receptor.{0,60}(estructura|longitud|inv[aá]lid)",
+   "causa": "Hacienda CR -17/-38: la estructura de la identificacion del receptor no es valida. Caso visto: cedula juridica registrada con 9 digitos (el formato vigente exige 10, p. ej. 3-102-479986 = 3102479986).",
+   "accion": "Completar la cedula del receptor a 10 digitos con el dato del RUT o de Hacienda (el Doctor lo hace solo si el nombre del cliente trae el formato con guiones) y reemitir con consecutivo nuevo si Hacienda ya registro el numero.",
+   "prevencion": "Corregir la cedula en el perfil del cliente en Opera/POS para que las proximas facturas viajen bien."
+  },
+  {
+   "pais": "CR",
+   "patron": "(?<![\\w.])-411(?![\\d.,])|ActividadEconomica.{0,60}(m[ií]nimo|longitud|6 caracteres)",
+   "causa": "Hacienda CR -411: el codigo de actividad economica del receptor tiene el formato anterior (p. ej. 410.0, 5 caracteres) y el esquema 4.4 pide minimo 6.",
+   "accion": "El campo es opcional en el receptor: dejarlo vacio (el Doctor lo hace con cr_actividad_receptor) y reemitir con consecutivo nuevo si Hacienda ya registro el numero.",
+   "fix": "cr_actividad_receptor",
+   "prevencion": "Actualizar el codigo de actividad del cliente con el catalogo vigente de Hacienda o quitarlo del perfil."
+  },
+  {
+   "pais": "CR",
+   "patron": "(?<![\\w.])-51(?![\\d.,])|total de venta.{0,80}(no coincide|suma de)|TotalVenta.{0,60}(gravado|exento)",
+   "causa": "Hacienda CR -51: el Total de Venta no coincide con la suma de gravado, exento, exonerado y no sujeto. Caso visto: mercancia exenta de 200.00 con Total Exento en 0.00.",
+   "accion": "Igualar TotalGravado, TotalExento y TotalExonerado a la suma de sus mercancias y servicios (cr_totales) y reemitir con consecutivo nuevo si Hacienda ya registro el numero.",
+   "fix": "cr_totales",
+   "prevencion": "Revisar en el origen por que el total exento no se acumula (codigo de impuesto de la linea exenta)."
+  },
+  {
+   "pais": "CR",
+   "patron": "negativ[oa].{0,60}(monto|total|l[ií]nea|valor)|(monto|total|valor).{0,40}negativ|minInclusive",
+   "causa": "Hacienda CR: el esquema no admite montos negativos. Caso visto: una linea de -2.30 en dos facturas.",
+   "accion": "Corregir el cargo en el origen (un descuento va en Descuento, no como linea negativa), cargar el DTO corregido y reemitir con consecutivo nuevo. Si hay notas de credito, deben referenciar la clave de la factura AUTORIZADA, no la del intento rechazado.",
+   "prevencion": "Revisar en Opera/POS el ajuste o redondeo que genera la linea negativa."
+  },
+  {
+   "pais": "CR",
+   "patron": "documento referenciado|InformacionReferencia.{0,80}(no existe|no encontr|inv[aá]lid)|clave.{0,40}documento.{0,20}referenci",
+   "causa": "Hacienda CR: la nota de credito referencia una clave que Hacienda no tiene como aceptada (casi siempre la del intento rechazado de la factura, porque cada reproceso genera clave nueva).",
+   "accion": "Reemplazar en la nota de credito la clave referenciada por la de la factura autorizada y reemitir la nota con consecutivo nuevo.",
+   "prevencion": "Reemitir primero la factura, esperar su autorizacion y solo entonces emitir la nota de credito."
+  },
+  {
+   "pais": "CR",
+   "patron": "(?<![\\w.])-37(?![\\d.,])|provincia.{0,40}cant[oó]n.{0,40}distrito|ubicaci[oó]n del emisor",
+   "causa": "Hacienda CR -37: la provincia, el canton y el distrito del emisor en mySatcom no coinciden con los de Tributacion.",
+   "accion": "No es de la trama: actualizar la ubicacion del emisor en mySatcom con la de Tributacion. Aparece en todos los comprobantes del emisor; si Hacienda autorizo el documento, no impide la autorizacion.",
+   "prevencion": "Validar la ubicacion del emisor contra el RUT al configurar el punto de emision."
+  },
+  {
+   "pais": "CR",
+   "patron": "(?<![\\w.])-466(?![\\d.,])|CAByS.{0,60}(alcoh|bebida)",
+   "causa": "Hacienda CR -466: el producto lleva un codigo CAByS de bebida alcoholica. Es una advertencia: no impide la autorizacion.",
+   "accion": "Confirmar que el documento quedo autorizado; no reemitir por este mensaje."
+  },
+  {
+   "pais": "BO",
+   "patron": "\\b913\\b.{0,60}CUFD|CUFD.{0,60}\\b913\\b|CUIS.{0,40}(inv[aá]lid|vencid)|C[OÓ]DIGO [UÚ]NICO DE INICIO DE SISTEMA",
+   "causa": "SIN Bolivia 913: no se pudo obtener el CUFD porque el CUIS del punto de venta es invalido o vencio. Sin CUIS valido el SIN no entrega el CUFD diario y ese punto no puede emitir. No es un problema de la trama.",
+   "accion": "Registrar un CUIS valido para ese punto (sucursal y punto de venta) y validar la consulta del punto SIN desde la plataforma. Despues reprocesar todo lo pendiente del punto con la fecha de emision actualizada y el CUFD vigente.",
+   "prevencion": "Revisar periodicamente en el SIAT la vigencia del CUIS de cada punto de venta."
+  },
+  {
+   "pais": "*",
+   "patron": "Execution Timeout Expired|timeout period elapsed",
+   "causa": "El SP de armado del comprobante en la BD de integracion llego al timeout al momento del envio; el documento no se genero (queda como «Sin datos de resumen» o «Error al procesar»).",
+   "accion": "Confirmar con Diagnostico de SP que hoy el SP responde y reenviar la trama desde la BD conservando consecutivo y fecha de emision (Reenviar desde la BD). Si se repite, revisar el rendimiento de la BD.",
+   "prevencion": "Revisar indices, mantenimiento y tamano de las bases de integracion; avisar si los SP tardan."
   },
   {
    "pais": "*",
@@ -162,19 +236,340 @@
    "pais": "*",
    "patron": "subconsulta ha devuelto m[aá]s de un valor|subquery returned more than 1 value",
    "causa": "FLIP: el id_apiclient de este envio ya lo uso otro folio de otra fecha; los SP leen flip_* solo por ese id, traen dos filas y fallan. No toco numero ni llego al ente (HRSJ 03/12/2026).",
-   "accion": "Reenviar el folio desde Opera (Cashiering > Folio History) para que llegue con otro id y escalar a Satcom (API.OFIS.FLIP repite el id). Diagnostico de SP lo confirma."
+   "accion": "Reenviar el folio desde Opera (Cashiering > Folio History) para que llegue con otro id y escalar a Satcom (API.OFIS.FLIP repite el id). Diagnostico de SP lo confirma.",
+   "prevencion": "Escalar a Satcom (API.OFIS.FLIP repite el id_apiclient); mientras tanto reenviar el folio desde Opera."
   },
   {
    "pais": "*",
    "patron": "Sin datos de resumen",
-   "causa": "FLIP: el SP de comprobante no devolvio resumen. Casi siempre es un folio en cero (flip_totalinfo.grossamount = 0): no hay nada que facturar.",
-   "accion": "Confirmar en Diagnostico de SP: si el folio esta en cero, no se reprocesa; si tenia cargos, revisar buckets y el SP de comprobante."
+   "causa": "FLIP: el SP de comprobante no devolvio resumen. Dos causas: (1) folio en cero (flip_totalinfo.grossamount = 0): no hay nada que facturar; (2) timeout del SP al momento del envio (Execution Timeout Expired en el log): el folio tiene importe y hoy el SP si responde.",
+   "accion": "Confirmar en Diagnostico de SP: si el folio esta en cero, no se reprocesa. Si tiene importe y el SP hoy devuelve datos, fue un timeout: reenviar la trama desde la BD con el mismo numero y fecha de emision (Reenviar desde la BD). Si el SP sigue vacio, revisar buckets y el SP de comprobante.",
+   "prevencion": "Revisar el rendimiento de la BD de integracion (indices, mantenimiento, bases cerca del tope de SQL Express) para que los SP no lleguen al timeout."
   },
   {
    "pais": "*",
    "patron": "VAL_ERROR.{0,80}identificaci[oó]n.{0,80}inv[aá]lid",
    "causa": "FLIP: la identificacion del cliente en el perfil de Opera no es valida (tipo y largo no cuadran, guiones, 0/00/000). Fallo al armar el comprobante: no tomo numero.",
-   "accion": "Corregir la identificacion en el perfil de Opera y reenviar el folio desde Folio History."
+   "accion": "Corregir la identificacion en el perfil de Opera y reenviar el folio desde Folio History.",
+   "prevencion": "Pedir al hotel que valide la identificacion al crear el perfil en Opera (tipo y largo del documento)."
+  },
+  {
+   "pais": "EC",
+   "patron": "trust relationship for the SSL/TLS secure channel|SSL/TLS secure channel",
+   "causa": "Caída o intermitencia del ente fiscal (el canal SSL/TLS con el SRI no se estableció). El comprobante no llegó al SRI: no es un error del documento ni de la trama.",
+   "accion": "No tocar el documento. Reprocesar en lote (reproceso masivo del portal o Reprocesos) cuando el SRI responda, ANTES de las 24 h de la emisión; pasadas las 24 h mySatcom corta los reintentos y queda manual.",
+   "prevencion": "Revisar cada mañana los «en proceso / sin respuesta» del día anterior para reprocesarlos dentro de las 24 h."
+  },
+  {
+   "pais": "EC",
+   "patron": "EmisoresNoValidaFechaProcesoEC|fecha de emisi[oó]n.{0,80}(anterior|no (est[aá] )?permit|fuera de|control)",
+   "causa": "mySatcom (Ecuador) no crea comprobantes con fecha de emisión anterior a la de hoy, salvo para el emisor y la fecha habilitados en EmisoresNoValidaFechaProcesoEC (desde la 6.5.2/6.5.3). Reprocesar siempre consulta primero al SRI; el control solo aplica al crear uno nuevo.",
+   "accion": "Si el SRI no lo tiene: cambiar la fecha de emisión a hoy y borrar la clave de acceso, o pedir a Satcom que habilite ese emisor y esa fecha en EmisoresNoValidaFechaProcesoEC (formato NEMONICO|dd/MM/aaaa; con * para cualquier emisor). Si el SRI ya lo autorizó, no hay nada que reprocesar. Ojo (ticket 53944): cambiar la fecha emite un documento NUEVO con otro secuencial; el original queda sin usar y el SRI puede observar secuencias vecinas con fechas distintas, así que conviene confirmarlo con el cliente antes.",
+   "prevencion": "Reprocesar el mismo día de la emisión; el cliente debe saber que un reproceso tardío sale con fecha de hoy."
+  },
+  {
+   "pais": "CR",
+   "patron": "direcci[oó]n.{0,80}inv[aá]lid|(provincia|cant[oó]n|distrito).{0,60}(inv[aá]lid|no (existe|v[aá]lid|corresponde))",
+   "causa": "Hacienda (CR) rechaza la dirección del receptor (provincia, cantón o distrito inválidos, o texto que no cuadra). Es de los rechazos más repetidos de la semana en varios hoteles.",
+   "accion": "Quitar o corregir la dirección del receptor y reemitir con consecutivo nuevo (Reemisión CR, testing primero): Hacienda no permite reprocesar el mismo consecutivo.",
+   "prevencion": "Pedir al hotel que valide la dirección del perfil en Opera (provincia, cantón y distrito del catálogo de Hacienda) o la deje vacía."
+  },
+  {
+   "pais": "EC",
+   "patron": "El comprobante \\d+ no existe",
+   "causa": "Error de la plataforma: «El comprobante N no existe» cortaba el ciclo de reprocesos del servicio Pendientes y dejaba sin reprocesar al resto (corregido en mySatcom 6.5.3).",
+   "accion": "Verificar la versión de mySatcom del cliente: si es anterior a 6.5.3, reprocesar a mano el resto del lote y pedir la actualización.",
+   "prevencion": "Mantener mySatcom en 6.5.3 o superior."
+  },
+  {
+   "pais": "CO",
+   "patron": "fecha inicial.{0,40}rango de numeraci|rechazo 99.{0,60}rango",
+   "causa": "La DIAN rechaza porque el consecutivo emitido está fuera del rango de la resolución (el conector asigna números más allá del rango autorizado).",
+   "accion": "Revisar en la configuración del conector la resolución (prefijo, desde, hasta) y el siguiente número; no reenviar hasta corregir.",
+   "no_reenviar": true,
+   "prevencion": "Comparar el rango de la resolución DIAN con el del conector al cargarla (Pendientes ya avisa rangos por agotarse)."
+  },
+  {
+   "pais": "EC",
+   "patron": "comprobantes? en blanco|(gu[ií]as?|GR).{0,40}(valor|importe)s? (en )?(0|cero)",
+   "causa": "La guía de remisión llega del sistema origen con cantidades pero sin valores (items en 0): la plataforma los toma como no procesables y arma el comprobante en blanco.",
+   "accion": "Pedir al sistema de origen (p. ej. SAP) corregir el archivo plano de entrada; no reprocesar hasta que traiga valores.",
+   "no_reenviar": true,
+   "prevencion": "Validar que los items de la GR no vengan en 0 antes de enviar."
+  },
+  {
+   "pais": "EC",
+   "patron": "no (suben|llegan|se reflejan|aparecen|se ven).{0,50}(portal|satcom|plataforma)|no suben las facturas",
+   "causa": "Los documentos no llegan al portal de mySatcom. En los casos vistos fue: (1) el servicio de colas quedó inhibido tras un reinicio del servidor de interfaces, (2) la base de Opera casi llena y el servicio de generación de documentos detenido, (3) un folio que no se procesó desde el servidor.",
+   "accion": "En el servidor de interfaces: ver el servicio de generación de documentos y el espacio de la base (Opera); si hubo reinicio, limpiar las colas (flushall/flushdb) y hacer iisreset; si es un folio suelto, procesarlo desde el servidor.",
+   "prevencion": "Monitorear el espacio de la base de Opera y que el servicio de colas arranque solo tras un reinicio del servidor."
+  },
+  {
+   "pais": "EC",
+   "patron": "(facturas?|comprobantes?) sin correo|no (le )?llegan?.{0,30}(correo|email)",
+   "causa": "El cliente receptor no tiene correo configurado en el portal, por eso el comprobante sale sin correo.",
+   "accion": "Configurar el correo del cliente en el portal mySatcom y reenviar el correo del comprobante.",
+   "no_reenviar": false
+  },
+  {
+   "pais": "EC",
+   "patron": "(10 ?%|servicio).{0,40}duplicad|duplicad.{0,40}(10 ?%|servicio)",
+   "causa": "La plantilla (nota de crédito o factura de Opera) está duplicando el valor del 10% de servicio, y el total sale mal sumado.",
+   "accion": "Corregir la plantilla de la interfaz para que el servicio vaya una sola vez (en TotalImpuesto, no sumado otra vez al total); el Doctor ya revisa la propina contra TotalImpuesto.",
+   "prevencion": "Revisar la plantilla de NC después de cada cambio de la interfaz."
+  },
+  {
+   "pais": "CR",
+   "patron": "(llave|clave) criptogr[aá]fica.{0,80}(no se (est[aá]n )?firm|rechaz)|no se (est[aá]n )?firm(an|ando).{0,60}(factura|document)",
+   "causa": "Tras renovar la llave criptográfica (certificado de firma) los documentos salen sin firmar o rechazados: la llave nueva no quedó bien cargada o la contraseña/PIN no coincide.",
+   "accion": "Repetir la carga de la llave con acompañamiento: validar archivo, PIN y vigencia, reiniciar el servicio de firma y probar con un documento nuevo antes de reprocesar los rechazados.",
+   "prevencion": "Hacer el cambio de llave en horario de poca venta y con un documento de prueba al terminar."
+  },
+  {
+   "pais": "CR",
+   "patron": "clave num[eé]rica.{0,40}(err[oó]nea|incorrecta|mal)|consecutivo.{0,60}(gestionad[ao] de forma manual|manual)",
+   "causa": "El comprobante se generó con una clave numérica mal armada (consecutivo que no corresponde) y Hacienda lo rechaza por consecutivo.",
+   "accion": "No reenviar igual: Hacienda no reutiliza el consecutivo. Revisar la clave contra el consecutivo del documento y reemitir con la clave correcta.",
+   "prevencion": "Evitar editar a mano el DTO o el consecutivo del comprobante.",
+   "no_reenviar": true
+  },
+  {
+   "pais": "CO",
+   "patron": "TranActionId.{0,80}(diferente|distint|dividid)|m[uú]ltiples TranActionId",
+   "causa": "Opera Cloud envía un cargo del folio (por ejemplo la tasa de pernoctación) con un TranActionId distinto al del resto, normalmente por mover o editar el cargo antes de facturar, y el folio no cuadra.",
+   "accion": "El JSON lo genera la integración de Oracle: pedir a Oracle/hotel que corrija el cargo en Opera y reenvíe el folio; desde mySatcom no se controla.",
+   "prevencion": "No mover ni editar cargos del folio después de generar la factura."
+  },
+  {
+   "pais": "CR",
+   "patron": "(sin|falta|no (tiene|lleva)) ?cabys|cabys (vac[ií]o|faltante|no (existe|viene))",
+   "causa": "El producto no tiene CABYS (código de 13 dígitos) y Hacienda no acepta la línea; el reproceso falla una y otra vez con el mismo error.",
+   "accion": "Cargar el CABYS del producto en el catálogo del cliente o en la línea de la trama y reprocesar: queda autorizado (visto en el ticket 35282).",
+   "prevencion": "Revisar que todo producto nuevo del POS tenga CABYS antes de venderlo."
+  },
+  {
+   "pais": "EC",
+   "patron": "intermitencia (del )?(ente|SRI)|SRI.{0,30}intermitente",
+   "causa": "El SRI estuvo intermitente y la factura no se autorizó en el primer intento; el comprobante en sí está bien.",
+   "accion": "Reprocesar: queda autorizado en tiempo y forma mientras no se pase la ventana de 24 h; si ya pasó, usar el control de fecha de reproceso.",
+   "prevencion": "El reproceso automático de mySatcom (se puede ajustar el intervalo en el portal, p. ej. de 4 a 6 horas) resuelve la mayoría sin intervención."
+  },
+  {
+   "pais": "BO",
+   "patron": "(Opera|descuento).{0,60}no cuadra|diferencia de .{0,10}Bs.{0,40}(Opera|descuento)|matem[aá]ticamente.{0,40}no cuadra",
+   "causa": "Opera envía un descuento que no está aplicado a ninguna línea: las líneas suman más que el total y el SIN rechaza (1013).",
+   "accion": "Decidir con el cliente a qué línea va el descuento y corregir el DTO (visto en ticket 32685: se corrigió en restaurante y quedó aprobado); no inventar el producto.",
+   "prevencion": "Pedir al hotel que el descuento de Opera viaje asignado a un cargo."
+  },
+  {
+   "pais": "EC",
+   "patron": "error (de )?conexi[oó]n con el autorizador",
+   "causa": "mySatcom no pudo hablar con el SRI en ese momento (intermitencia del autorizador). El comprobante no tiene nada malo.",
+   "accion": "Reprocesar (o esperar el reproceso automático): queda autorizado si no pasaron las 24 h (visto en 36015 y 38424).",
+   "prevencion": "Si se repite a diario, revisar el intervalo del reproceso automático y que el servicio no se inhiba."
+  },
+  {
+   "pais": "EC",
+   "patron": "(d[ií]gito|digitos).{0,20}(menos|adicional|de m[aá]s|faltante)|(c[eé]dula|RUC).{0,40}(d[ií]gito|largo|longitud)",
+   "causa": "El RUC o la cédula del cliente se digitó con un dígito de más o de menos en el POS o en la tabla de clientes, y el SRI no lo autoriza (visto en 37939).",
+   "accion": "Corregir el número con el cliente; el Doctor corrige el tipo de identificación según el largo (13 = RUC, 10 = cédula), pero el número en sí hay que confirmarlo.",
+   "prevencion": "Usar la versión de la aplicación de clientes que valida el formato al ingresar (3.2.0 en el caso 37939) y depurar los clientes antiguos."
+  },
+  {
+   "pais": "EC",
+   "patron": "(fecha de autorizaci[oó]n).{0,40}(diferente|distinta)|(retenci[oó]n|retenciones).{0,60}(otro d[ií]a|d[ií]a siguiente|subi[oó]).{0,40}(fecha)",
+   "causa": "El servicio de envío del cliente se inhibió (por ejemplo al apagar el servidor) y los comprobantes se reprocesaron al día siguiente, así que llegan con otra fecha de autorización.",
+   "accion": "Programar la tarea de reinicio del servicio para que no se inhiba y los documentos se procesen el mismo día (visto en 34926); si ya pasó la ventana, ver el control de fecha de reproceso.",
+   "prevencion": "Preguntar a qué hora se apaga el servidor del cliente y programar el reinicio fuera de ese horario."
+  },
+  {
+   "pais": "CO",
+   "patron": "consecutivo inicial.{0,60}(ya (fue )?emitido|ya existe|habilitad)|resoluci[oó]n.{0,60}(rango|consecutivo).{0,60}(ya (fue )?emitido|corresponde a uno)",
+   "causa": "Al cargar una resolución nueva de la DIAN, el sistema arranca en un consecutivo que ya se emitió (la resolución trae el inicial antiguo).",
+   "accion": "Fijar el siguiente número a emitir en cada origen: en Opera el campo «NumSiguiente» de la resolución; en Simphony la sección «Secuencia» del conector local (ticket 42338). Si solo cambian fechas, clave técnica y número de resolución, el rango no se toca.",
+   "prevencion": "Al renovar resolución, confirmar el siguiente consecutivo antes de emitir."
+  },
+  {
+   "pais": "EC",
+   "patron": "(nota de cr[eé]dito|NC).{0,80}(sin|omite|no env[ií]a).{0,40}(documento (asociado|modificado|sustento)|factura (de origen|afectada))|documentos? asociados?.{0,40}(omit|falt|no (env|viene))",
+   "causa": "El JSON que envía Opera Cloud (OFIS FLIP) a la nota de crédito no trae el nodo del documento asociado (fecha de emisión y número de la factura anulada), así que el conector no puede armar el nodo del documento modificado y el SRI rechaza (ticket 38943). Con Credit Bill además puede salir error de balance.",
+   "accion": "No reintentar: el dato falta en el origen. Pedir al hotel que escale con Oracle la omisión del nodo; mientras tanto revisar si el flujo usa Void Folio, Credit Bill o posteos manuales y documentarlo.",
+   "prevencion": "Comparar el JSON de una NC rechazada contra una autorizada antes de reprocesar.",
+   "no_reenviar": true
+  },
+  {
+   "pais": "CO",
+   "patron": "(mismo|misma) c[oó]digo de transacci[oó]n.{0,80}(IVA|impuesto)|(IVA|impuesto).{0,60}(19 ?%).{0,60}(0 ?%).{0,60}(mismo|misma) (c[oó]digo|cuenta|folio)|total (declarado|del resumen).{0,40}(menor|no cuadra).{0,60}(detalle|l[ií]neas)",
+   "causa": "En Opera se posteó el mismo código de transacción varias veces en el folio con impuestos distintos (por ejemplo IVA 19% y 0%). El XML solo declara un impuesto por ítem, suma uno y omite el otro, y la DIAN rechaza porque los detalles superan el total (ticket 37743).",
+   "accion": "Corregir el XML dejando una sola línea por concepto con su impuesto real y verificar que la suma de detalles cuadre con el total y el nodo de impuestos antes de reprocesar.",
+   "prevencion": "Configurar códigos de transacción distintos para el concepto gravado y el exento, y no postear el mismo cargo con impuestos distintos en un folio."
+  },
+  {
+   "pais": "EC",
+   "patron": "(PDF|pdf).{0,60}(XML|xml).{0,60}(diferen|distint|no (coincide|cuadra))|(PDF|pdf).{0,40}(diferen|distint)\\w*.{0,40}(XML|xml)|diferen\\w*.{0,40}(PDF|pdf).{0,40}(XML|xml)|tasa (de )?turismo.{0,60}(diferen|no (suma|cuadra))",
+   "causa": "El total del PDF no coincide con TotalConImpuestos del XML enviado al SRI: casi siempre la tasa de turismo o la propina se posteó con una tasa o un valor equivocado (ticket 35830).",
+   "accion": "Corregir tasa y propina en la trama (la diferencia suele ser pequeña, por ejemplo 1,50) y reprocesar con el mismo secuencial.",
+   "prevencion": "Revisar que la tasa de turismo y la propina estén bien configuradas en el PMS."
+  },
+  {
+   "pais": "CR",
+   "patron": "BarrioUbicacion|maxLength.{0,20}50|(barrio|ubicaci[oó]n).{0,40}(excede|m[aá]s de|supera).{0,20}50",
+   "causa": "La dirección o barrio del receptor tiene más de 50 caracteres y Hacienda rechaza el XML por longitud (ticket 36545: enviaba 75).",
+   "accion": "Acortar la dirección del cliente a 50 caracteres como máximo en el perfil del POS/PMS y reprocesar con el mismo consecutivo.",
+   "prevencion": "Limitar el campo dirección a 50 caracteres en el origen."
+  },
+  {
+   "pais": "CR",
+   "patron": "c[oó]digo.{0,40}(Producto/Servicio|CAByS).{0,60}(no se encuentra|no existe|inv[aá]lid)|CAByS.{0,40}(inexistente|mal mapeado)",
+   "causa": "El código CAByS del producto no existe en el catálogo vigente de Hacienda (distinto de «sin código»), (ticket 36545).",
+   "accion": "Asignar en el maestro de artículos de Simphony/Opera el código CAByS de 13 dígitos vigente y reprocesar.",
+   "prevencion": "Validar los CAByS de los artículos contra el catálogo de Hacienda al crearlos."
+  },
+  {
+   "pais": "CR",
+   "patron": "precio unitario.{0,40}(mayor a cero|cero|0)|(monto total por medio de pago|medios? de pago).{0,80}(obligatorio|no coincide)",
+   "causa": "Línea con precio unitario en cero, o folio con más de un medio de pago sin monto por medio / suma de pagos distinta del total del comprobante (ticket 36545).",
+   "accion": "Evitar cargos de valor 0.00 que deban fiscalizarse; con cobros combinados, desglosar el monto de cada medio de pago para que sumen exactamente el total. Corregir en el origen y reprocesar.",
+   "prevencion": "Revisar buckets de Opera para que un descuento no deje la línea en cero o negativa."
+  },
+  {
+   "pais": "CR",
+   "patron": "monto total de (servicios|mercanc[ií]as) gravad[oa]s?.{0,60}no coincide",
+   "causa": "El total de servicios o mercancías gravadas no coincide con la suma de las líneas gravadas: un ítem marcado gravado cuyo impuesto no se suma al nodo fiscal, o redondeo de la interfaz (ticket 36545).",
+   "accion": "Revisar la configuración de impuestos del artículo en el origen y reprocesar con el mismo consecutivo; si es por redondeo, ajustar la línea.",
+   "prevencion": "Confirmar que cada artículo gravado tenga su impuesto configurado en el PMS/POS."
+  },
+  {
+   "pais": "EC",
+   "patron": "ya (se encontr\\w+|est[aá]n?|fue) (en estado )?(recibid[oa]s? y )?autorizad\\w+.{0,60}(SRI|plataforma)|(pendiente|sin autorizar|no autorizad\\w+) en (mySatcom|la plataforma).{0,60}autorizad\\w+ (en|ante) (el )?SRI|error de conexi[oó]n al autorizar",
+   "causa": "El comprobante ya está autorizado en el SRI pero mySatcom no alcanzó a reflejar el estado (ticket 39672), por ejemplo tras una caída de conexión al autorizar.",
+   "accion": "Antes de reprocesar, consultar la clave de acceso en el portal del SRI. Si figura autorizada, NO reenviar: solo actualizar el estado en mySatcom (lo hace el soporte) para no duplicar ni cambiar secuencial.",
+   "prevencion": "Consultar siempre la clave de acceso en el SRI antes de reprocesar un «pendiente de autorización».",
+   "no_reenviar": true
+  },
+  {
+   "pais": "CO",
+   "patron": "nota (de )?cr[eé]dito.{0,40}(sin|no (tiene|lleva|va)).{0,30}(referencia|factura asociada|documento asociado)|(NC|NCP|documento financiero).{0,40}(sin referencia|no (va )?asociad[ao])",
+   "causa": "Nota crédito sin factura de referencia (por ejemplo una NC financiera): para este tipo de documento la normativa DIAN sí lo permite, así que no es un error de la trama (ticket 39663).",
+   "accion": "No pedir factura de origen ni corregir: autorizar la NC sin referencia desde el soporte para que viaje a la DIAN y llegue al buzón del cliente.",
+   "prevencion": "Distinguir las NC financieras (sin factura) de las NC que sí necesitan documento asociado."
+  },
+  {
+   "pais": "EC",
+   "patron": "NumeroIdentificacion contiene caracteres inv[aá]lidos|solo se permiten letras, d[ií]gitos y guion",
+   "causa": "La identificación del receptor trae un carácter no permitido, por ejemplo un punto al inicio (ticket 39508). Rechazan la factura y también la guía de remisión.",
+   "accion": "Corregir la ficha del cliente en el origen. Reprocesar editando la identificación desde el portal es posible, pero desde 2026 el SRI exige autorizar el mismo día: si ya pasó la fecha, el cliente decide entre anular y reemitir o asumir el riesgo.",
+   "prevencion": "Validar en el origen que la identificación solo tenga letras, dígitos y guion."
+  },
+  {
+   "pais": "EC",
+   "patron": "(forma de pago|pay ?phone).{0,60}(c[oó]digo|bucket|no (se )?envi|mal configurad)",
+   "causa": "La forma de pago (PayPhone) no viaja con el código de forma de pago que exige el SRI porque está mal configurada en los buckets de Opera, por un carácter de parametrización (ticket 36364).",
+   "accion": "Agregar el código de forma de pago correcto en la trama y reprocesar; corregir la configuración del bucket en Opera.",
+   "prevencion": "Revisar los buckets de formas de pago al crear o cambiar un medio de pago."
+  },
+  {
+   "pais": "EC",
+   "patron": "(campo|email|correo).{0,60}(100 caracteres|supera|excede).{0,40}(m[aá]ximo|permitido)|(m[aá]ximo|valor).{0,30}100 caracteres.{0,40}(campo|email|correo)|varios (emails|correos).{0,40}campo personalizado",
+   "causa": "Se enviaron varios correos juntos en un campo personalizado y se superó el máximo de 100 caracteres: el valor rompe el flujo y la tabla de clientes no lo guarda (ticket 36320).",
+   "accion": "Dejar un solo correo en el campo (o ampliar el campo desde soporte) y reprocesar.",
+   "prevencion": "Un correo por campo; los demás van en el perfil del cliente."
+  },
+  {
+   "pais": "EC",
+   "patron": "(cambio|actualizaci[oó]n) (de |del )?(IVA|tarifa).{0,30}15 ?%|tarifa.{0,20}15 ?%.{0,60}(sin autorizar|rechaz)",
+   "causa": "Facturas sin autorizar tras el cambio de tarifa de IVA al 15% porque se emitieron con la tarifa anterior (ticket 36216).",
+   "accion": "Recalcular los comprobantes con la tarifa 15% y reprocesar con el mismo secuencial. Es un soporte cobrable (unos 8 minutos por comprobante).",
+   "prevencion": "Actualizar la tarifa de IVA en el PMS/POS antes de la fecha del cambio."
+  },
+  {
+   "pais": "CO",
+   "patron": "inferior al n[uú]mero inicial del rango|n[uú]mero de factura es inferior|fuera del rango de la resoluci[oó]n",
+   "causa": "Comprobantes emitidos con numeración menor al inicio del rango de la resolución vigente (ticket 37129): el cambio de resolución se hizo tarde o se configuró mal en el EMC, y también altera la clave técnica y el CUFE.",
+   "accion": "Los números fuera de rango no se pueden autorizar tal cual: asignar nuevos secuenciales dentro del rango y mover los secuenciales del conector. Corregir la clave técnica y recalcular el CUFE en los demás. Es un servicio cobrable.",
+   "prevencion": "Cambiar la resolución en el EMC antes de emitir el primer documento con el nuevo rango.",
+   "no_reenviar": true
+  },
+  {
+   "pais": "EC",
+   "patron": "(minibar|producto|[ií]tem).{0,60}no (est[aá] )?(env\\w+|trae|tiene) impuestos|impuestos.{0,40}(no est[aá]n|ningún|ningun) bucket",
+   "causa": "Un ítem (por ejemplo el minibar) llega sin impuestos: los quitaron a mano en Front Desk por un cliente exento, o los impuestos del código de transacción no están en ningún bucket de Opera (ticket 36420).",
+   "accion": "Cargar los impuestos al detalle en la trama y reprocesar con el mismo secuencial; revisar el check out y la configuración del código de transacción y los buckets.",
+   "prevencion": "Confirmar que cada transaction code tenga sus impuestos en un bucket."
+  },
+  {
+   "pais": "EC",
+   "patron": "object reference",
+   "causa": "«Object reference» al autorizar suele indicar que la base no logra conectar con los establecimientos (tras cambios en puntos de venta) o una caída de la plataforma Bridge (ticket 37500).",
+   "accion": "Probar la conexión con los establecimientos y confirmar si Bridge estuvo caído; al restablecerse, el flujo se normaliza y se reprocesa lo pendiente.",
+   "prevencion": "Avisar a soporte antes de cambiar puntos de venta."
+  },
+  {
+   "pais": "CR",
+   "patron": "otras se[ñn]as.{0,60}(\\.|punto|vac[ií]o|inv[aá]lid)|OtrasSenas",
+   "causa": "Desde la versión 4.4 de Hacienda el campo «otras señas» no puede ir vacío ni con un punto («.») (ticket 31318); el origen (Opera) lo manda así.",
+   "accion": "Llenar otras señas con texto real en el perfil/origen y reprocesar con el mismo consecutivo (la corrección de documentos por error operativo es soporte cobrable).",
+   "prevencion": "Exigir dirección y otras señas completas en el perfil del cliente (también el plazo de crédito)."
+  },
+  {
+   "pais": "CR",
+   "patron": "(cambio|actualiz\\w+).{0,40}actividades? econ[oó]micas?.{0,40}(Hacienda|nacional)|todas las facturas.{0,60}actividad econ[oó]mica",
+   "causa": "Hacienda cambió el catálogo de actividades económicas a nivel nacional (enero 2026) y las facturas con la actividad anterior se rechazan en bloque (tickets 32806, 33077).",
+   "accion": "Actualizar el catálogo de actividades económicas en mySatcom y reprocesar; los rechazados por identificación u origen se corrigen aparte.",
+   "prevencion": "Mantener actualizado el catálogo de actividades económicas cuando Hacienda anuncie cambios."
+  },
+  {
+   "pais": "CR",
+   "patron": "(?<![\\w.])-(485|107)(?![\\d.,])|carece del monto total (mercanc[ií]as )?no sujet|versi[oó]n.{0,10}4[._ ]4.{0,40}(no (se )?encuentr|corchetes)",
+   "causa": "El resumen no trae «Total No Sujeto» (-485/-107) o el XML quedó mal (por ejemplo corchetes mal cerrados) después de modificarlo a mano varias veces; Hacienda dice no encontrar la versión 4.4 (ticket 34046).",
+   "accion": "No seguir editando a mano: comparar la trama de entrada con el DTO, recuperar el original y corregir impuestos, exonerado y no sujeto para que sumen; reprocesar una sola vez.",
+   "prevencion": "Cada reproceso manual cambia el comprobante: documentar qué se modificó."
+  },
+  {
+   "pais": "CR",
+   "patron": "(todos|todas) (los |las )?(documentos|facturas|comprobantes).{0,60}establecimientos?.{0,40}rechazad|(todas|todos).{0,40}(facturas|comprobantes|documentos).{0,60}(rechazad\\w+).{0,60}(establecimiento|hotel|sucursal)|versi[oó]n.{0,30}(antigua|vieja|desactualizada).{0,40}mysatcom",
+   "causa": "Todos los comprobantes de un establecimiento se rechazan tras la nueva normativa porque mySatcom local está en una versión vieja (6.3.8): las DLL no cumplen la normativa y, con Windows Server 2016, el TLS impide enviar correos (ticket 32830).",
+   "accion": "Actualizar mySatcom local a la última versión (6.3.9.4 elimina la dependencia de DLL en el módulo SMTP) y reprocesar lo rechazado.",
+   "prevencion": "Mantener mySatcom local actualizado antes de cada cambio normativo."
+  },
+  {
+   "pais": "CR",
+   "patron": "ya tiene (una )?(N/?C|nota de cr[eé]dito).{0,20}(que )?(la )?aplica",
+   "causa": "Al reprocesar una nota de crédito rechazada, la factura ya figura con otra NC que la aplica, por eso no deja reprocesar (ticket 31318).",
+   "accion": "Revisar si la NC anterior quedó registrada; corregir los datos del documento (otras señas, plazo) y reprocesar sin duplicar la NC.",
+   "prevencion": "No generar una segunda NC antes de resolver la rechazada.",
+   "no_reenviar": true
+  },
+  {
+   "pais": "CR",
+   "patron": "documento (electr[oó]nico )?(de referencia|que se (desea\\w*|quer[ií]a|quiere) (hacer|anular)).{0,60}no (existe|exist[ií]a|se encuentra|aparece)|(referencia|factura).{0,40}no (existe|aparece).{0,30}(Hacienda|ente fiscal)",
+   "causa": "La nota de crédito se rechaza porque la factura de referencia no existe en Hacienda: aunque mySatcom la muestra autorizada, al escanear el QR o consultar la clave da 0 (ticket 32171).",
+   "accion": "Verificar la clave de la factura en Hacienda. Si no existe, reprocesar la factura para obtener una referencia válida y luego emitir la NC; avisar al cliente que la referencia queda ligada al documento reprocesado y revisar que los datos coincidan.",
+   "prevencion": "Confirmar en Hacienda que la factura exista antes de anularla con una NC.",
+   "no_reenviar": true
+  },
+  {
+   "pais": "CR",
+   "patron": "propina.{0,80}(como [ií]tem|rubro de terceros).{0,120}(propina|terceros)|dos propinas|propina (duplicada|como producto)",
+   "causa": "El documento viaja con dos propinas: una configurada como ítem (la errónea, que descuadra y provoca el rechazo) y otra como rubro de terceros (ticket 34630, Simphony con propina manual).",
+   "accion": "Revisar la trama: dejar solo la propina como rubro de terceros y eliminar el ítem de propina en la configuración de origen (Simphony). Luego reprocesar los documentos afectados.",
+   "prevencion": "Validar en la configuración del POS que la propina manual no se cargue además como ítem."
+  },
+  {
+   "pais": "CR",
+   "patron": "(cuentas por cobrar|ajustes? internos?|cargos? de ajuste).{0,120}(sin detalles?|no (deber[ií]an|deben) (generar|viajar))|no deber[ií]an generar (un )?BillNo",
+   "causa": "Los rechazos sin detalle corresponden a cuentas por cobrar o ajustes internos en 0 de Opera Cloud que no deben generar factura electrónica ni BillNo (ticket 34695).",
+   "accion": "No reenviar. Configurar en Opera Cloud un perfil/código que no genere factura para estos cargos (y distinguir cuándo el perfil sí debe facturar).",
+   "prevencion": "Revisar buckets del fiscal folio: formas de pago e IVA mal ubicados generan documentos vacíos.",
+   "no_reenviar": true
+  },
+  {
+   "pais": "CR",
+   "patron": "intermitencia (con|de) (hacienda|el MH)|facturas? (indicadas )?(se encuentran )?autorizadas.{0,80}intermitencia",
+   "causa": "Factura aparece rechazada o con error de actividad pero ya está autorizada: una intermitencia de Hacienda el día de la emisión dejó el estado desfasado (ticket 32576).",
+   "accion": "Consultar la clave en Hacienda; si está autorizada, actualizar el estado sin reenviar.",
+   "prevencion": "",
+   "no_reenviar": true
   }
  ]
 }

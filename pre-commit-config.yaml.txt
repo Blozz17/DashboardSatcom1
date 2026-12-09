@@ -1,0 +1,66 @@
+# pre-commit: revisa cada commit antes de guardarlo. Solo desarrollo; no entra al .exe.
+# Todo se instala desde PyPI (no baja repos de GitHub). No reformatea ni toca archivos.
+# Guía: CALIDAD_DEV.md
+repos:
+  - repo: local
+    hooks:
+      # --- en cada commit (rápidos, solo los archivos que cambiaron) ---
+      - id: ruff
+        name: ruff (errores reales)
+        entry: ruff check --output-format=concise
+        language: python
+        additional_dependencies: ["ruff==0.17.6"]
+        types: [python]
+        require_serial: true
+      - id: check-ast
+        name: python que compila
+        entry: check-ast
+        language: python
+        additional_dependencies: ["pre-commit-hooks==6.0.0"]
+        types: [python]
+      - id: check-json
+        name: json válido
+        entry: check-json
+        language: python
+        additional_dependencies: ["pre-commit-hooks==6.0.0"]
+        types: [json]
+      - id: check-toml
+        name: toml válido
+        entry: check-toml
+        language: python
+        additional_dependencies: ["pre-commit-hooks==6.0.0"]
+        types: [toml]
+      - id: check-merge-conflict
+        name: sin marcas de conflicto
+        entry: check-merge-conflict
+        language: python
+        additional_dependencies: ["pre-commit-hooks==6.0.0"]
+        types: [text]
+      - id: detect-private-key
+        name: sin claves privadas
+        entry: detect-private-key
+        language: python
+        additional_dependencies: ["pre-commit-hooks==6.0.0"]
+        types: [text]
+      - id: check-added-large-files
+        name: sin archivos grandes (> 1 MB)
+        entry: check-added-large-files --maxkb=1024
+        language: python
+        additional_dependencies: ["pre-commit-hooks==6.0.0"]
+
+      # --- a mano: pre-commit run --hook-stage manual --all-files ---
+      # Usan el Python del entorno activo (.venv_dev), que tiene PySide6 y pyodbc.
+      - id: pyright
+        name: pyright
+        entry: pyright
+        language: system
+        types: [python]
+        pass_filenames: false
+        stages: [manual]
+      - id: pytest
+        name: pruebas (pytest)
+        entry: python -m pytest
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [manual]

@@ -34,3 +34,4 @@ ajustes/
 
 # Capturas sueltas
 *.png
+.ruff_cache/

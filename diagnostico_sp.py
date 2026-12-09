@@ -22,6 +22,7 @@ Uso:
     python diagnostico_sp.py COMPROBANTE [--pais CR] [--sin-ejecutar]   consola
 """
 import datetime
+import time
 import os
 import re
 import sys
@@ -29,9 +30,10 @@ from collections import OrderedDict
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-VERSION = "1.2"  # cambio 1.2 (03/12/2026): busca por folio/BillNo, folio en cero e id_apiclient repetido (HRSJ). Antes 1.1: búsqueda flexible, IVA por línea, conteo de líneas (HRSJ)
+VERSION = "1.3"  # cambio 1.3 (09/12/2026, tickets Zoho): mide los segundos de cada SP y avisa si tarda (timeout = «Sin datos de resumen»); sin detalles apunta al Mapa de buckets. Antes: cambio 1.2 (03/12/2026): busca por folio/BillNo, folio en cero e id_apiclient repetido (HRSJ). Antes 1.1: búsqueda flexible, IVA por línea, conteo de líneas (HRSJ)
 
 BASE_SP = "sat_logging"
+SEGUNDOS_LENTO = 5   # nuevo 1.3: un SP que tarda más de esto es sospechoso de timeout
 BASE_CATALOGO = "sat_catalogo"
 LIMITE_EXPRESS_MB = 10240.0
 AVISO_PCT, ERROR_PCT = 0.80, 0.95
@@ -144,7 +146,8 @@ def evaluar(parte, conjuntos, error=None, texto=""):
     if parte == "detalles":
         lineas = len(conjuntos[0][1]) if conjuntos else 0           # cambio 1.1: solo el 1.er resultado son líneas
         if lineas == 0:
-            return "ERROR", "No devuelve detalles: la factura sale sin líneas." + (" " + pista if pista else "")
+            return "ERROR", ("No devuelve detalles: la factura sale sin líneas." + (" " + pista if pista else "") +
+                             " Si solo pasa con ESTA factura, buscar un TrxCode de sus cargos sin bucket (Mapa de buckets).")
         imp = impuestos_por_linea(conjuntos)
         return "OK", "%d línea(s) de detalle%s" % (lineas, (", %d con impuesto por línea" % imp) if imp else "")
     if parte in ("info_comprobante", "impuestos_globales", "formas_pago") and filas == 0:
@@ -510,11 +513,17 @@ def diagnosticar(c, valor, pais=None, ejecutar=True, id_apiclient=None, api=None
             r["nivel"], r["mensaje"] = "INFO", "Sin ejecutar."
         else:
             try:
+                _t0 = time.time()                                   # nuevo 1.3
                 r["conjuntos"] = f("ejecutar_seguro", sp, caso.get("id_apiclient"))
+                r["segundos"] = round(time.time() - _t0, 1)
                 r["ejecutado"] = True
             except Exception as ex:
                 r["error"] = ex
             r["nivel"], r["mensaje"] = evaluar(parte, r["conjuntos"], r["error"], texto)
+            if r.get("segundos", 0) >= SEGUNDOS_LENTO and r["nivel"] == "OK":      # nuevo 1.3
+                r["nivel"] = "AVISO"
+            if r.get("segundos", 0) >= SEGUNDOS_LENTO:
+                r["mensaje"] += " · tardó %s s: un SP lento hace que FLIP/mySatcom corte por timeout y salga «Sin datos de resumen»." % r["segundos"]
         rep["partes"].append(r)
     ajustar_impuestos_globales(rep["partes"])                       # nuevo 1.1
     return rep

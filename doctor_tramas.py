@@ -47,7 +47,8 @@ import zipfile
 from collections import OrderedDict
 from datetime import date, datetime, timedelta, timezone
 
-VERSION = "1.17"  # cambio 03/12/2026 (n32): Ecuador SRI 52, falta un cargo en Detalles -> ec_falta_detalle (no ec_total).
+VERSION = "1.21"  # cambio 09/12/2026 (tickets antiguos de German y Christian): EC formas de pago mayores al total. Antes 1.19 (tickets de reprocesos de otros agentes): EC tipo de identificación contra su largo, espacios en la identificación (EC/CO), valores negativos y propina > 10% (EC), caída del SRI (SSL/TLS), control de fecha de reproceso (EC), dirección inválida (CR). Antes, 1.18 (tickets de Zoho): CR cédula jurídica de 9 dígitos, actividad económica del receptor corta, totales -51, montos negativos; CO razón social con puntuación; BO línea en cero; campo «prevencion» del catálogo.
+# cambio 03/12/2026 (n32): Ecuador SRI 52, falta un cargo en Detalles -> ec_falta_detalle (no ec_total).
 # cambio 03/12/2026 (n31): Bolivia, CAJERO vacío -> aviso (el SIAT rechaza por <usuario>) y corrección bo_cajero a pedido.
 # cambio 30/11/2026: Bolivia sella también FechaEmisionPais y FechaEmisionFormatoPais; fecha futura con la hora del país; pagos sin monto no se suman
 # cambio v1.14: causas de configuracion (secuencial, firma .p12, licencia,
@@ -166,6 +167,7 @@ NO_REENVIAR = [r"CLAVE (DE )?ACCESO EN PROCESAMIENTO|\b70\b.{0,40}PROCESAMIENTO"
                r"CLAVE (DE )?ACCESO REGISTRADA|\b43\b.{0,40}CLAVE",
                r"procesado anteriormente|Regla:?\s*90\b", r"duplicad"]
 _BASE = (list(MENSAJES), list(NO_REENVIAR))
+PREVENCION = {}      # nuevo v1.18: patron -> acción preventiva ("prevencion" en reglas_pais.json)
 
 
 def cargar_mensajes(ruta=None):
@@ -174,6 +176,7 @@ def cargar_mensajes(ruta=None):
     Si el archivo no esta o esta dañado, quedan los mensajes del codigo. Devuelve cuantos agrego."""
     MENSAJES[:] = _BASE[0]
     NO_REENVIAR[:] = _BASE[1]
+    PREVENCION.clear()
     rutas = [ruta] if ruta else [os.path.join(d, "reglas_pais.json") for d in
                                  (os.path.dirname(os.path.abspath(__file__)), getattr(sys, "_MEIPASS", ""))]
     n = 0
@@ -191,6 +194,8 @@ def cargar_mensajes(ruta=None):
                         continue
                     fix = m.get("fix") if m.get("fix") in FIXES else None
                     MENSAJES.append((m["patron"], m["causa"], m.get("accion", ""), fix))
+                    if m.get("prevencion"):
+                        PREVENCION[m["patron"]] = str(m["prevencion"])
                     if m.get("no_reenviar"):
                         NO_REENVIAR.append(m["patron"])
                     n += 1
@@ -206,6 +211,12 @@ def cargar_mensajes(ruta=None):
 REQUIERE_CONFIG = [r"leer la firma electr[oó]nica|firma electr[oó]nica.{0,80}\.p12|\.p12\b.{0,80}(no|error)",
                    r"no tiene licencia activa", r"plantilla xslt no configurada", r"secuencial no configurado",
                    r"could not find stored procedure"]
+
+
+def _con_prev(accion, patron):
+    """nuevo v1.18: suma la acción preventiva del catálogo (si la hay) a lo que se hace."""
+    p = PREVENCION.get(patron)
+    return "%s Prevención: %s" % (accion, p) if p else accion
 
 
 def requiere_config(mensaje):
@@ -382,7 +393,7 @@ def diagnosticar(ruta):
         for patron, causa, accion, fix in MENSAJES:
             if re.search(patron, msg, re.I) and patron not in vistos:
                 vistos.add(patron)
-                H.append(Hallazgo("INFO", "Mensaje del ente fiscal: " + causa, "«%s» → %s" % (msg[:140], accion), fix))
+                H.append(Hallazgo("INFO", "Mensaje del ente fiscal: " + causa, "«%s» → %s" % (msg[:140], _con_prev(accion, patron)), fix))
 
     # ---- generales
     if g("Canal") == "Servicios" or {"CHECKNUMBER", "RVC"} & set(campos):
@@ -431,7 +442,7 @@ def diagnosticar(ruta):
             for patron, causa, accion, fix in MENSAJES:
                 if re.search(patron, p, re.I) and patron not in vistos:
                     vistos.add(patron)
-                    H.append(Hallazgo("INFO", "Mensaje de mySatcom: " + causa, "«%s» → %s" % (p[:140], accion), fix))
+                    H.append(Hallazgo("INFO", "Mensaje de mySatcom: " + causa, "«%s» → %s" % (p[:140], _con_prev(accion, patron)), fix))
     if not g("Codigo") and not g("Pais") and not autorizado:
         H.append(Hallazgo("AVISO", "La trama no trae Codigo ni Pais",
                           "No se puede saber el tipo de documento ni el país: las reglas por país no se aplican. "
@@ -500,6 +511,11 @@ def diagnosticar(ruta):
                               "mySatcom compara el TotalComprobante contra las formas de pago (%s): «diferencia … excediendo la tolerancia "
                               "máxima permitida ($5.00)». Visto en Opera Ecuaresorts (NC 17/11/2026). Va TotalConImpuestos." % _plata(pagos_ec),
                               "ec_total"))
+        # nuevo v1.20 (ticket 39896): forma de pago muy superior al total = no autoriza por diferencia de valor
+        if not falta and tci > 0 and pagos_ec - tci > 5.0:       # misma tolerancia de $5.00 que mySatcom
+            H.append(Hallazgo("ERROR", "Las formas de pago suman %s y el total del comprobante es %s" % (_plata(pagos_ec), _plata(tci)),
+                              "Error operativo al ingresar la forma de pago (un monto mayor al de la factura): el SRI/mySatcom no autoriza por "
+                              "diferencia de valor. Corregir el valor del pago para que sume el total y reprocesar con el mismo secuencial."))
         timp = raiz.findtext("ResumenComprobante/TotalImpuesto")
         propina = _num(g("Propina"))                     # nuevo v1.11: el 10% de servicio va dentro de TotalImpuesto
         if not falta and timp is not None and sum_imp and abs(_num(timp) - sum_imp) > 0.001 and abs(_num(timp) - sum_imp - propina) > 0.011:
@@ -508,6 +524,51 @@ def diagnosticar(ruta):
         tipo_id = g("Cliente/TipoIdentificacion")
         if tipo_id and tipo_id not in ID_EC:
             H.append(Hallazgo("ERROR", "TipoIdentificacion %s fuera del catálogo del SRI" % tipo_id, "04 RUC, 05 Cédula, 06 Pasaporte, 07 Consumidor final, 08 Exterior, 09 Placa."))
+        # nuevo v1.19 (tickets 56173 y 56621: documento sin secuencial desde el sistema de origen, mySatcom no lo procesa)
+        if not g("NumeroDocumento").strip():
+            H.append(Hallazgo("AVISO", "NumeroDocumento vacío en la trama",
+                              "Si el sistema de origen (Opera, SAP) es quien asigna el secuencial, mySatcom no procesa el documento sin él: "
+                              "pedir que lo regularicen en el origen y reenviar. Si el número lo asigna mySatcom (Simphony), ignorar este aviso."))
+        # nuevo v1.19 (ticket 53361: factura sin razón social del receptor, el SRI la rechaza)
+        if g("Cliente/NumeroIdentificacion") and not g("Cliente/RazonSocial").strip():
+            H.append(Hallazgo("ERROR", "Cliente/RazonSocial vacía",
+                              "El SRI rechaza el comprobante sin razón social del receptor. Completar el nombre del cliente en la trama (con el dato del cliente) y reprocesar."))
+        # nuevo v1.19 (ticket 56880: tipos de identificación mal asignados, RUC contra cédula)
+        num_id = re.sub(r"\s+", "", g("Cliente/NumeroIdentificacion"))
+        if tipo_id in ("04", "05") and num_id.isdigit():
+            esperado = {"04": 13, "05": 10}[tipo_id]
+            if len(num_id) != esperado:
+                sug = "04" if len(num_id) == 13 else ("05" if len(num_id) == 10 else "")
+                H.append(Hallazgo("ERROR", "TipoIdentificacion %s pero la identificación trae %d dígitos (%s lleva %d)" % (
+                    tipo_id, len(num_id), "RUC" if tipo_id == "04" else "cédula", esperado),
+                    "El SRI rechaza el tipo que no cuadra con el largo. %s" % (
+                        "Por el largo corresponde TipoIdentificacion %s (se corrige con «ec_tipo_id»); si el dato del cliente está mal, corregirlo en la tabla de clientes para que no se repita." % sug if sug
+                        else "Revisar el número en la tabla de clientes."), "ec_tipo_id" if sug else None))
+        # nuevo v1.19 (ticket 45436: pasaporte enviado como cédula/RUC)
+        if tipo_id in ("04", "05") and re.search(r"[A-Za-z]", num_id) and re.fullmatch(r"[A-Za-z0-9]{5,20}", num_id):
+            H.append(Hallazgo("ERROR", "TipoIdentificacion %s pero la identificación trae letras (parece pasaporte)" % tipo_id,
+                              "Una cédula o un RUC solo llevan dígitos. Si es pasaporte corresponde TipoIdentificacion 06 (se corrige con «ec_pasaporte»); "
+                              "confirmar con el cliente y corregir también el dato en la tabla de clientes.", "ec_pasaporte"))
+        # nuevo v1.19 (ticket 61256, abierto: sin confirmar): el SRI autorizó una NC con otro número del enviado en la trama
+        if es_nc:
+            H.append(Hallazgo("AVISO", "Nota de crédito (Ecuador): confirmar el número que autoriza el SRI",
+                              "Hay un caso reportado (ticket 61256, sin confirmar todavía) de NC reprocesadas a mano que el SRI autorizó con un "
+                              "secuencial distinto al enviado en la trama. Antes de reprocesar una NC a mano, revisar el secuencial del punto en "
+                              "sc_emision_documento y, al autorizar, comparar el número autorizado con el de la trama."))
+        # nuevo v1.19 (ticket 43754): el SRI rechaza valores negativos y no deja reprocesar
+        neg = [str(i) for i, x in enumerate(detalles, 1)
+               if _num(x.findtext("Total")) < 0 or _num(x.findtext("SubTotal")) < 0
+               or _num(x.findtext("Producto/ValorUnitario") or x.findtext("ValorUnitario")) < 0]
+        if neg:
+            H.append(Hallazgo("ERROR", "Valores negativos en el detalle (línea %s)" % ", ".join(neg[:8]),
+                              "El SRI rechaza montos negativos en una factura (una devolución o ajuste va como nota de crédito). Corregir el origen y reemitir."))
+        # nuevo v1.19 (ticket 46328): propina mayor al 10% del subtotal = SRI 52 ERROR EN DIFERENCIAS
+        prop = _num(g("Propina"))
+        base_prop = _num(g("ResumenComprobante/TotalSinImpuestos")) or sum_det
+        if prop > 0 and base_prop > 0 and prop > base_prop * 0.10 + 0.011:
+            H.append(Hallazgo("ERROR", "Propina %s mayor al 10%% del subtotal (%s)" % (_plata(prop), _plata(base_prop)),
+                              "La propina legal es el 10%% de servicio: si pasa de ahí el SRI rechaza con 52 ERROR EN DIFERENCIAS. "
+                              "Corregir la propina en el POS/origen; reprocesar igual vuelve a fallar."))
         rubros = [(r.findtext("Descripcion") or "").lower() for r in raiz.findall("RubrosTerceros/RubroTercero")]
         dets_tt = [x for x in detalles if "tur" in (x.findtext("Descripcion") or "").lower()]
         if dets_tt and any("tur" in r for r in rubros):
@@ -518,6 +579,19 @@ def diagnosticar(ruta):
         H.append(Hallazgo("AVISO", "No cuadra: Detalles %s + Impuestos %s + Propina %s = %s, TotalConImpuestos %s" % (
             _plata(sum_det), _plata(sum_imp), _plata(propina), _plata(sum_det + sum_imp + propina), _plata(total)),
             "Diferencia de %s." % _plata(sum_det + sum_imp + propina - total)))
+
+    # nuevo v1.19 (ticket 58973, Colombia: un espacio en la identificación bloqueó el envío a la DIAN)
+    _ni = raiz.findtext("Cliente/NumeroIdentificacion") or ""
+    if d["pais"] in ("EC", "CO", "CR") and (_ni != _ni.strip() or re.search(r"\s", _ni)):
+        H.append(Hallazgo("ERROR", "NumeroIdentificacion con espacios o saltos de línea",
+                          "El ente fiscal no reconoce la identificación con espacios (error operativo de captura). Se quitan con «id_espacios»; "
+                          "corregirlo también en el origen (perfil / tabla de clientes).", "id_espacios"))
+
+    # nuevo v1.21 (ticket 39508, EC: RUC «.0918959412001» con punto al inicio; el SRI solo admite letras, digitos y guion)
+    if d["pais"] in ("EC", "CO", "CR") and _ni and not re.search(r"\s", _ni) and re.search(r"[^A-Za-z0-9\-]", _ni):
+        H.append(Hallazgo("ERROR" if d["pais"] == "EC" else "AVISO", "NumeroIdentificacion con caracteres no permitidos (%s)" % _ni[:20],
+                          "Solo se admiten letras, dígitos y guion. Corregir la ficha del cliente en el origen (punto, coma u otro "
+                          "carácter de captura). En Ecuador, reprocesar con otra fecha exige evaluar la ventana del SRI."))
 
     # ---- aritmetica general (todas los paises): linea, impuestos, descuentos, total y pagos
     d["cuadre"] = {}
@@ -611,6 +685,7 @@ def diagnosticar(ruta):
         tipo_id = g("Cliente/TipoIdentificacion")
         if tipo_id and tipo_id not in ID_CO:
             H.append(Hallazgo("AVISO", "TipoIdentificacion %s poco usual para la DIAN" % tipo_id, "13 CC, 22 CE, 31 NIT, 41 Pasaporte."))
+    H.extend(revisar_datos_pais(raiz, d["pais"]))                  # nuevo v1.18: datos por país (CR, CO, BO)
     if d["pais"] == "BO" and "CAJERO" in campos and not campos["CAJERO"]:   # n31 (Julian, req. 269155333506198357)
         otro = CAJEROS.get(_llave_folio(campos, g("RucEmisor")), "")
         H.append(Hallazgo("AVISO", "CAJERO vacío: el SIAT va a rechazar por <usuario>",
@@ -631,6 +706,109 @@ def diagnosticar(ruta):
     d["severidad"] = "ERROR" if "ERROR" in niveles else "AVISO" if "AVISO" in niveles else "OK"
     d["fixes"] = [h["fix"] for h in H if h["fix"]]
     return d
+
+
+# --------------------------------------------------------------------------
+# nuevo v1.18 (09/12/2026, tickets de Zoho 56556, 54287, 57142, 54989): revisiones por pais antes de enviar.
+# CR: cedula juridica de 9 digitos (-17/-38), actividad economica del receptor corta (-411), Total Exento/Gravado/
+# Exonerado que no suman sus componentes (-51), montos negativos. CO: razon social con puntuacion al final.
+# BO: lineas en cero. Todo lo que se corrige lo hace a pedido (FIXES); nunca inventa un dato.
+# --------------------------------------------------------------------------
+def _cr_totales_esperados(raiz):
+    """dict {tag: valor} con Total Gravado/Exento/Exonerado calculados desde sus componentes; None si no hay resumen."""
+    r = raiz.find("ResumenComprobante")
+    if r is None:
+        return None
+    def t(x):
+        return _num(r.findtext(x))
+    partes = {"TotalGravado": ("TotalServGravados", "TotalMercanciasGravadas"),
+              "TotalExento": ("TotalServExentos", "TotalMercanciasExentas"),
+              "TotalExonerado": ("TotalServExonerado", "TotalMercExonerada")}
+    esp = {}
+    for tag, comps in partes.items():
+        if r.find(tag) is not None and any(r.find(c) is not None for c in comps):
+            esp[tag] = round(sum(t(c) for c in comps), 2)
+    return esp
+
+
+def cr_totales_mal(raiz):
+    """[(tag, viene, debe)] de los totales de Hacienda CR que no suman sus componentes (error -51)."""
+    r = raiz.find("ResumenComprobante")
+    esp = _cr_totales_esperados(raiz)
+    if r is None or not esp:
+        return []
+    return [(tag, round(_num(r.findtext(tag)), 2), v) for tag, v in esp.items()
+            if abs(_num(r.findtext(tag)) - v) > 0.011]
+
+
+def cr_cedula_candidata(raiz):
+    """10 digitos de la cedula juridica si el nombre del cliente la trae con guiones (3-102-479986) y sus primeros 9
+    digitos son la que viene; si no, ''. Nunca se inventa el digito que falta."""
+    num = re.sub(r"\D", "", (raiz.findtext("Cliente/NumeroIdentificacion") or ""))
+    if len(num) != 9:
+        return ""
+    for t in ("Cliente/RazonSocial", "Cliente/NombreComercial", "Cliente/IdCliente"):
+        for m in re.finditer(r"(?<!\d)(\d)-(\d{3})-(\d{6})(?!\d)", raiz.findtext(t) or ""):
+            c = "".join(m.groups())
+            if c.startswith(num):
+                return c
+    return ""
+
+
+def revisar_datos_pais(raiz, pais):
+    """Hallazgos por pais que dependen solo de los datos de la trama (v1.18)."""
+    H = []
+    g = lambda t: (raiz.findtext(t) or "").strip()
+    detalles = raiz.findall("Detalles/Detalle")
+    if pais == "CR":
+        tipo, num = g("Cliente/TipoIdentificacion"), re.sub(r"\D", "", g("Cliente/NumeroIdentificacion"))
+        if tipo == "02" and len(num) == 9:
+            cand = cr_cedula_candidata(raiz)
+            H.append(Hallazgo("ERROR", "Cédula jurídica de 9 dígitos (el formato vigente pide 10)",
+                              "Hacienda rechaza con -17/-38 la estructura de la identificación del receptor. Falta un dígito: "
+                              "tomar la cédula completa del RUT o de Hacienda. " + (
+                                  "El nombre del cliente trae «%s»: la corrección la usa." % (cand[0] + "-" + cand[1:4] + "-" + cand[4:])
+                                  if cand else "En la trama no hay de dónde sacarla: se corrige a mano en el perfil del cliente."),
+                              "cr_cedula_juridica" if cand else None))
+        act = g("Cliente/ActividadEconomica")
+        if act and len(act) < 6:
+            H.append(Hallazgo("ERROR", "ActividadEconomica del receptor con %d caracteres (%s)" % (len(act), act),
+                              "El esquema 4.4 pide mínimo 6 (formato anterior al catálogo vigente, p. ej. «410.0»): error -411. "
+                              "Es opcional: se deja vacía y se reprocesa.", "cr_actividad_receptor"))
+        mal = cr_totales_mal(raiz)
+        if mal:
+            H.append(Hallazgo("ERROR", "Totales de Hacienda que no suman sus componentes: " + ", ".join(
+                "%s viene %s y debe ser %s" % (t, _plata(v), _plata(e)) for t, v, e in mal[:3]),
+                "Hacienda da -51 («Total de venta no coincide con la suma de gravado, exento, exonerado y no sujeto»). "
+                "Con «cr_totales» cada total se iguala a la suma de sus mercancías y servicios.", "cr_totales"))
+        neg = []
+        for i, det in enumerate(detalles, 1):
+            vals = [det.findtext("Total"), det.findtext("SubTotal"), det.findtext("Producto/ValorUnitario") or det.findtext("ValorUnitario")]
+            vals += [x.findtext("Valor") for x in det.findall("Impuestos/Impuesto")]
+            if any(_num(v) < 0 for v in vals if v):
+                neg.append(str(i))
+        if neg:
+            H.append(Hallazgo("ERROR", "Monto negativo en el detalle (líneas %s)" % ", ".join(neg[:8]),
+                              "El esquema de Hacienda no admite montos negativos. Un descuento va en Descuento, no como línea negativa. "
+                              "No se corrige solo: revisar el cargo en el origen y volver a cargar con DTO corregido. "
+                              "Cada reproceso genera clave nueva: si hay notas de crédito, deben referenciar la clave AUTORIZADA."))
+    if pais == "CO":
+        for t, nombre in (("Cliente/RazonSocial", "La razón social"), ("Cliente/NombreComercial", "El nombre comercial")):
+            v = raiz.findtext(t) or ""
+            if v.strip() and re.search(r"[.,;:\-]\s*$", v):
+                H.append(Hallazgo("AVISO", "%s del cliente termina en un signo de puntuación («%s»)" % (nombre, v.strip()[-1]),
+                                  "Un punto al final dañó la estructura del XML y la DIAN rechazó el documento (caso real). "
+                                  "Compararlo con el RUT: en «S.A.» el punto es válido; si el RUT no lo lleva, quitarlo en el perfil "
+                                  "y reprocesar. No se corrige solo."))
+                break
+    if pais == "BO":
+        ceros = [str(i) for i, det in enumerate(detalles, 1)
+                 if _num(det.findtext("Cantidad")) and not _num(det.findtext("Total")) and not _num(det.findtext("SubTotal"))]
+        if ceros:
+            H.append(Hallazgo("AVISO", "Línea(s) con valor cero: %s" % ", ".join(ceros[:8]),
+                              "El SIN rechaza las líneas en cero (visto con una promoción de la app). Revisar cómo envía el POS "
+                              "las promociones: quitar la línea o informar el descuento en DescuentoAdicional."))
+    return H
 
 
 # --------------------------------------------------------------------------
@@ -888,6 +1066,12 @@ FIXES = OrderedDict([
     ("cufe", "Vaciar Cufe"),
     ("sn77777", "Cliente S/N: NumeroIdentificacion 77777"),
     ("bo_cajero", "Bolivia: llenar el Campo CAJERO vacío (el nombre que escribas o el de otro documento del mismo folio)"),
+    ("cr_cedula_juridica", "Costa Rica: completar la cédula jurídica del receptor a 10 dígitos con la que trae su nombre (X-XXX-XXXXXX)"),
+    ("cr_actividad_receptor", "Costa Rica: vaciar la ActividadEconomica del receptor (formato anterior, menos de 6 caracteres)"),
+    ("cr_totales", "Costa Rica: TotalGravado, TotalExento y TotalExonerado = suma de sus mercancías y servicios"),
+    ("id_espacios", "Quitar espacios y saltos de línea dentro de NumeroIdentificacion del receptor"),
+    ("ec_pasaporte", "Ecuador: identificación con letras = pasaporte (TipoIdentificacion 06)"),
+    ("ec_tipo_id", "Ecuador: poner el TipoIdentificacion que corresponde al largo (13 dígitos = RUC 04, 10 = cédula 05)"),
 ])
 cargar_mensajes()                                        # nuevo v1.13: catalogo de rechazos de reglas_pais.json
 
@@ -1411,6 +1595,48 @@ def corregir_texto(texto, fixes):
                         texto = texto[:i] + cab2 + texto[i + len(cab):]
                 texto = re.sub(r"<TotalSinImpuestos>[^<]*</TotalSinImpuestos>", "<TotalSinImpuestos>%.2f</TotalSinImpuestos>" % nb, texto, count=1)
                 texto = re.sub(r"<TotalConImpuestos>[^<]*</TotalConImpuestos>", "<TotalConImpuestos>%.2f</TotalConImpuestos>" % ntci, texto, count=1)
+        elif fix == "cr_cedula_juridica":                    # nuevo v1.18
+            import xml.etree.ElementTree as ET
+            try:
+                cand = cr_cedula_candidata(ET.fromstring(re.sub(r"^\s*<\?xml[^>]*\?>", "", texto.lstrip("\ufeff"))))
+            except ET.ParseError:
+                cand = ""
+            if cand:
+                texto = re.sub(r"(<Cliente\b[^>]*>.*?<NumeroIdentificacion>)\s*\d{9}\s*(</NumeroIdentificacion>)",
+                               lambda x: x.group(1) + cand + x.group(2), texto, count=1, flags=re.S)
+        elif fix == "cr_actividad_receptor":                 # nuevo v1.18
+            def _vaciar_act(m):
+                v = re.search(r"<ActividadEconomica>([^<]*)</ActividadEconomica>", m.group(0))
+                if v and 0 < len(v.group(1).strip()) < 6:
+                    return m.group(0).replace(v.group(0), "<ActividadEconomica />")
+                return m.group(0)
+            texto = re.sub(r"<Cliente\b[^>]*>.*?</Cliente>", _vaciar_act, texto, count=1, flags=re.S)
+        elif fix == "cr_totales":                            # nuevo v1.18
+            import xml.etree.ElementTree as ET
+            try:
+                mal = cr_totales_mal(ET.fromstring(re.sub(r"^\s*<\?xml[^>]*\?>", "", texto.lstrip("\ufeff"))))
+            except ET.ParseError:
+                mal = []
+            for tag, _v, debe in mal:
+                texto = re.sub(r"<%s>[^<]*</%s>" % (tag, tag), "<%s>%.2f</%s>" % (tag, debe, tag), texto, count=1)
+        elif fix == "id_espacios":                           # nuevo v1.19 (ticket 58973: un espacio en la identificación)
+            def _sin_esp(m):
+                return re.sub(r"\s+", "", m.group(0))
+            texto = re.sub(r"(?<=<NumeroIdentificacion>)[^<]*(?=</NumeroIdentificacion>)",
+                           lambda m: re.sub(r"\s+", "", m.group(0)), texto, count=1)
+        elif fix == "ec_tipo_id":                            # nuevo v1.19 (ticket 56880: RUC contra cédula mal asignados)
+            nid = re.search(r"<Cliente\b[^>]*>.*?<NumeroIdentificacion>\s*(\d+)\s*</NumeroIdentificacion>", texto, re.S)
+            if nid:
+                largo = len(nid.group(1))
+                nuevo_t = "04" if largo == 13 else ("05" if largo == 10 else "")
+                if nuevo_t:
+                    texto = re.sub(r"(<Cliente\b[^>]*>.*?<TipoIdentificacion>)\s*0[45]\s*(</TipoIdentificacion>)",
+                                   lambda x: x.group(1) + nuevo_t + x.group(2), texto, count=1, flags=re.S)
+        elif fix == "ec_pasaporte":                          # nuevo v1.19 (ticket 45436)
+            nid = re.search(r"<Cliente\b[^>]*>.*?<NumeroIdentificacion>\s*([A-Za-z0-9]*[A-Za-z][A-Za-z0-9]*)\s*</NumeroIdentificacion>", texto, re.S)
+            if nid:
+                texto = re.sub(r"(<Cliente\b[^>]*>.*?<TipoIdentificacion>)\s*0[45]\s*(</TipoIdentificacion>)",
+                               lambda x: x.group(1) + "06" + x.group(2), texto, count=1, flags=re.S)
         elif fix == "mojibake":
             texto = _desmojibake(texto)
         elif fix == "cufe":

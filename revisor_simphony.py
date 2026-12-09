@@ -38,7 +38,7 @@ from datetime import datetime
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-VERSION = "1.1"  # cambio 1.1 (03/12/2026): ve rechazos con TF_ESTADO 0 por TF_ESTADO_COMPROBANTE. Antes: cambio: CSV en carpeta nueva; abre aunque lo lancen desde otra carpeta
+VERSION = "1.2"  # cambio 1.1 (03/12/2026): ve rechazos con TF_ESTADO 0 por TF_ESTADO_COMPROBANTE. Antes: cambio: CSV en carpeta nueva; abre aunque lo lancen desde otra carpeta
 
 DOCUMENTS = r"C:\Micros\Harmonized\Documents"
 RESOURCES = (r"C:\mySatcom\Satcom.POS.API\Resources", r"C:\SATCOM\Satcom.POS.API\Resources")
@@ -349,6 +349,13 @@ def sql_fiscaldb(cheques=(), dias=2):
         "FROM dbo.TRANSACCION_FE",
         "WHERE %s" % filtro,
         "ORDER BY TF_NUM DESC;",
+        "",
+        "",                                                           # cambio 1.2 (tickets Zoho 09/12/2026)
+        "-- Mismo cheque con dos documentos distintos (posible factura duplicada); solo lectura:",
+        "SELECT TF_CHECK_NUM, COUNT(DISTINCT TF_NUMERO_DOCUMENTO) AS documentos, MIN(TF_NUM) AS primero, MAX(TF_NUM) AS ultimo",
+        "FROM dbo.TRANSACCION_FE",
+        "WHERE TF_FECHA_RECEPCION >= DATEADD(DAY, -%d, GETDATE()) AND TF_NUMERO_DOCUMENTO IS NOT NULL" % int(dias),
+        "GROUP BY TF_CHECK_NUM HAVING COUNT(DISTINCT TF_NUMERO_DOCUMENTO) > 1;",
         "",
         "-- Para reenviar UNO (con copia antes, revisado y en transacción):",
         "-- BEGIN TRAN; UPDATE dbo.TRANSACCION_FE SET TF_ESTADO = -1 WHERE TF_NUM = <n> AND TF_ESTADO = 1; -- COMMIT / ROLLBACK",

@@ -65,7 +65,10 @@ try:
 except Exception:
     AV = None
 
-VERSION = "2.3"  # cambio: lee el texto real de "Consulte el detalle" (DetalleEventoTexto) y deja en manual las fallas de
+VERSION = "2.4"  # cambio 07/12/2026: "Factura no tiene Detalles" (SP de detalles roto en el origen) ya no propone
+# corregir ni deja subir un DTO sin líneas: dice la causa y los pasos; la lista (Excel, pegados o rechazados de la web)
+# se ve en la tabla con casillas para elegir cuáles ejecutar; al cargar una lista nueva se desmarca "Subir y reprocesar"
+# cambio v2.3: lee el texto real de "Consulte el detalle" (DetalleEventoTexto) y deja en manual las fallas de
 # configuración (firma .p12, licencia, XSLT, secuencial, SP); abre aunque lo lancen desde otra carpeta (revisión 27/11/2026)
 # cambio v2.2: lee de verdad el Detalle Reporte (probado en el lab), no reenvía RecibidoAut, busca rechazados sin ticket
 # cambio v2.1: no reenvía lo que el ente ya tiene o procesa (catálogo del Doctor 1.13)
@@ -90,6 +93,11 @@ RE_VER_DETALLE = re.compile(r"^\s*consult[ae]\s+(el\s+)?detalle", re.I)
 # Completa a requiere_config del Doctor. No se arregla tocando el DTO: queda manual.
 RE_FIRMA = re.compile(r"firma\s+electr[oó]nica|leer\s+la\s+firma|certificado\s+(digital|vencido|expirado|inv[aá]lido)|"
                       r"\.p12\b|\.pfx\b|keystore", re.I)
+# nuevo v2.4 (Colombia 2193, 05/12/2026): "[Error 1): Factura no tiene Detalles Numero ...". mySatcom recibió el
+# requerimiento sin líneas: el SP que arma los detalles en el servidor del cliente no devolvió nada. Quitar los campos
+# de reproceso y reenviar sube la misma factura vacía: no se corrige aquí, se avisa la causa y qué hacer.
+RE_SIN_DETALLES = re.compile(r"no\s+tiene\s+detalles?|sin\s+detalles|lista\s+sin\s+elementos\s*\(\s*detalle", re.I)
+SIN_DETALLES = "SIN DETALLES"
 FIX_EXCLUIDOS = {"bo_descuento_lineas"}                  # respaldo manual (cambio v1.8: "reproceso" sí aplica: un DTO
                                                          # con EstadoComprobante=ConexionOffline vuelve a contingencia)
 
@@ -1252,6 +1260,55 @@ def bloqueo_pagos_ec(texto):
     return ""
 
 
+def lineas_dto(texto):
+    """nuevo v2.4: (líneas, total) del DTO; (None, None) si no es un XML legible."""
+    import xml.etree.ElementTree as ET
+    try:
+        raiz = ET.fromstring(re.sub(r"^\s*<\?xml[^>]*\?>", "", str(texto or "").lstrip("\ufeff")))
+    except ET.ParseError:
+        return None, None
+    total = None
+    for campo in ("ResumenComprobante/TotalComprobante", "TotalConImpuestos", "TotalComprobante"):
+        v = (raiz.findtext(campo) or "").strip()
+        if v:
+            total = DR._num(v)
+            break
+    return len(raiz.findall("Detalles/Detalle")), total
+
+
+def bloqueo_sin_lineas(texto):
+    """nuevo v2.4: red de seguridad antes de subir: un DTO sin ninguna línea en Detalles no se sube nunca (sería una
+    factura vacía). "" si trae líneas o si no hay DTO que mirar."""
+    n, total = lineas_dto(texto)
+    if n is None or n > 0:
+        return ""
+    return ("%s: el DTO no trae ninguna línea en <Detalles>%s. No se sube: sería una factura sin conceptos. "
+            "Ver la causa en el origen (SP de detalles)." % (BLOQUEO_PAGOS, "" if total is None else
+                                                             " (total %.2f)" % total))
+
+
+def motivo_sin_detalles(pais="", ultimo=""):
+    """nuevo v2.4: qué hacer con «Factura no tiene Detalles». Solo pasos que respalda la documentación del proyecto
+    (CLAUDE.md §8-9, APRENDIDO_DE_SARA: SP de FLIP, Diagnóstico de SP, consecutivos por país)."""
+    pais = (pais or "").upper()
+    sp = ("spflip_%s_detalles_recalculados" % pais.lower()) if pais in ("CO", "EC", "CR", "BO", "PA") else \
+        "spflip_<pais>_detalles_recalculados"
+    if pais == "CO":
+        numero = "Colombia: no llegó a la DIAN, así que va con el MISMO consecutivo (no gastar uno nuevo)."
+    elif pais == "CR":
+        numero = "Costa Rica: si Hacienda no la autorizó, consecutivo nuevo (la numeración no se reutiliza)."
+    else:
+        numero = "Número: no llegó al ente fiscal; aplicar la regla del país antes de volver a emitir."
+    return ("%s: la factura llegó a mySatcom sin líneas (sin conceptos, total en 0). No tiene corrección automática: "
+            "algo en ESTA factura hace que el SP que arma los detalles en el servidor del cliente falle o no devuelva "
+            "nada (en Opera/FLIP: %s, o el que tenga el emisor en sc_flip_emisor); no pasa con todas. Quitar campos y "
+            "reprocesar sube la misma factura vacía. Qué hacer: 1) No reprocesarla desde aquí. 2) Analizarla con el "
+            "Diagnóstico de SP (necesita acceso a la BD del cliente) con este número: qué SP viene vacío o falla y qué "
+            "dato de esta factura lo rompe; si el folio está en cero no hay nada que facturar. 3) Arreglar ese SP (el "
+            "Diagnóstico arma los scripts del arreglo guiado). 4) Con el SP arreglado, volver a generar la factura "
+            "desde el origen para que traiga sus líneas. %s Error: %s" % (SIN_DETALLES, sp, numero, (ultimo or "")[:160]))
+
+
 def decidir(errores, diag=None, ctx=None):
     """('reprocesar' | 'corregir' | 'manual', fixes, motivo).
     errores: [evento] (el primero es el último error). diag: resultado de DR.diagnosticar del DTO, si se bajó."""
@@ -1277,6 +1334,10 @@ def decidir(errores, diag=None, ctx=None):
             if h.get("fix") and h["nivel"] in ("ERROR", "INFO") and h["fix"] not in fixes:
                 fixes.append(h["fix"])
     fixes = [f for f in fixes if f not in FIX_EXCLUIDOS]
+    # nuevo v2.4: sin detalles por el SP del origen. En Bolivia el combo de Simphony sí rearma las líneas (bo_combo):
+    # ese caso sigue por la corrección del Doctor.
+    if RE_SIN_DETALLES.search(ultimo) and "bo_combo" not in fixes:
+        return "manual", [], motivo_sin_detalles((diag or {}).get("pais", ""), ultimo)
     if "bo_combo" in fixes and "bo_descuento" in fixes:
         fixes.remove("bo_descuento")
     contenido = [f for f in fixes if f != "bolivia"]
@@ -1405,7 +1466,7 @@ def procesar_pedido(cli, pedido, carpeta, desde, hasta, aplicar=False, log=print
         res["hechas"] = hechas
     final = texto if texto is not None else (open(res["archivos"][0], encoding="utf-8").read()
                                              if res["archivos"] and res["archivos"][0].endswith(".xml") else "")
-    alto = bloqueo_pagos_ec(final)                      # n32: lo que el SRI devolvería por diferencias no se sube
+    alto = bloqueo_pagos_ec(final) or bloqueo_sin_lineas(final)   # n32 / v2.4: diferencias o factura vacía: no se sube
     if alto:
         res.update(accion="manual", resultado=alto)
         log("   " + alto)
@@ -1481,6 +1542,22 @@ def procesar_pedido(cli, pedido, carpeta, desde, hasta, aplicar=False, log=print
         if nuevos and nuevos[0]["mensaje"] != res["error"]:
             res["resultado"] += " · nuevo error: %s" % nuevos[0]["mensaje"][:140]
     return res
+
+
+PENDIENTE = "pendiente: marca las que quieras y Ejecutar (en ensayo lee el error y propone la corrección)"
+
+
+def fila_de_pedido(ped):
+    """nuevo v2.4: lo que se ve en la tabla de un pedido recién cargado (Excel, pegado o rechazado de la web)."""
+    return dict(numero=ped.get("numero", ""), comprobante=ped.get("completo", ""), error=ped.get("estado_web", ""),
+                accion="", fixes=[], resultado=PENDIENTE)
+
+
+def queda_marcado(r):
+    """nuevo v2.4: tras ejecutar, la casilla sigue marcada solo si hay algo que subir/reprocesar; lo manual, omitido,
+    bloqueado o con error se desmarca para que un segundo "Ejecutar" con "Subir y reprocesar" no lo toque."""
+    return r.get("accion") in ("corregir", "reprocesar") and not str(r.get("resultado", "")).startswith(
+        (BLOQUEO_PAGOS, SIN_DETALLES))
 
 
 def informe(resultados):
@@ -1675,14 +1752,28 @@ def gui(ejecutar=True):
         def abrir_ticket(self):
             ruta, _ = QFileDialog.getOpenFileName(self, "Excel del ticket", "", "Excel o CSV (*.xlsx *.xlsm *.csv *.txt)")
             if ruta:
-                self.pedidos = leer_ticket(ruta)
-                self.l_ped.setText("%d factura(s) de %s" % (len(self.pedidos), os.path.basename(ruta)))
+                self.cargar_pedidos(leer_ticket(ruta), "%%d factura(s) de %s" % os.path.basename(ruta))
 
         def pegar(self):
             t, ok = QInputDialog.getMultiLineText(self, "Números", "Un número de factura por línea:")
             if ok:
-                self.pedidos = pedidos_de_texto(t)
-                self.l_ped.setText("%d número(s) pegados" % len(self.pedidos))
+                self.cargar_pedidos(pedidos_de_texto(t), "%d número(s) pegados")
+
+        def cargar_pedidos(self, pedidos, etiqueta):
+            """nuevo v2.4: la lista nueva se ve en la tabla, cada fila con su casilla (marcadas todas). Una lista nueva
+            siempre arranca en ENSAYO: se desmarca "Subir y reprocesar"."""
+            self.pedidos = list(pedidos)
+            self.resultados = []
+            self.l_ped.setText(etiqueta % len(self.pedidos))
+            if self.k_aplicar.isChecked():
+                self.k_aplicar.setChecked(False)
+                self.escribir("Lista nueva: se desmarcó «Subir y reprocesar»; corre en ENSAYO hasta que lo marques.")
+            self.t.setRowCount(0)
+            for ped in self.pedidos:
+                self.agregar_fila(fila_de_pedido(ped))
+            if self.pedidos:
+                self.escribir("%d en la lista: %s" % (len(self.pedidos), ", ".join(
+                    p.get("completo") or p["numero"] for p in self.pedidos[:60]) + (" …" if len(self.pedidos) > 60 else "")))
 
         def buscar_rechazados(self):                     # nuevo v2.2: sin ticket, la propia web dice cuáles
             base = self.c_srv.currentData()
@@ -1701,7 +1792,7 @@ def gui(ejecutar=True):
                     cli.ingresar(usr, pwd, emi, pais)
                     filas = cli.todas(desde, hasta)
                     peds = pedidos_de_web(filas)
-                    self.pedidos = peds
+                    self._encontrados = peds                 # cambio v2.4: se cargan en la tabla al terminar
                     est = OrderedDict()
                     for p in peds:
                         est[p["estado_web"]] = est.get(p["estado_web"], 0) + 1
@@ -1716,15 +1807,34 @@ def gui(ejecutar=True):
             self.log.appendPlainText(s)
 
         def agregar_fila(self, r):
-            i = self.t.rowCount()
-            self.t.insertRow(i)
+            i = r.get("_fila")                           # cambio v2.4: el resultado va en la fila de su pedido
+            if i is None or i >= self.t.rowCount():
+                i = self.t.rowCount()
+                self.t.insertRow(i)
+                marcado = True
+            else:
+                marcado = queda_marcado(r)
             for j, v in enumerate((r["numero"], r["comprobante"], r["error"][:90], r["accion"], ",".join(r["fixes"]),
                                    r["resultado"])):
                 it = QTableWidgetItem(str(v))
-                if j == 5 and AV and str(v).startswith(BLOQUEO_PAGOS):   # n32: el bloqueo, deslumbrante
+                it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                if j == 0:                               # nuevo v2.4: la casilla elige qué se ejecuta
+                    it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+                    it.setCheckState(Qt.CheckState.Checked if marcado else Qt.CheckState.Unchecked)
+                if j in (2, 5):
+                    it.setToolTip(str(r["error"] if j == 2 else v))
+                if j == 5 and AV and str(v).startswith((BLOQUEO_PAGOS, SIN_DETALLES)):   # n32 / v2.4: deslumbrante
                     AV.celda(it, AV.BLOQUEA)
-                    it.setToolTip(str(v))
                 self.t.setItem(i, j, it)
+
+        def marcados(self):
+            """nuevo v2.4: [(fila, pedido)] de las casillas marcadas."""
+            out = []
+            for i, ped in enumerate(self.pedidos):
+                it = self.t.item(i, 0)
+                if it is not None and it.checkState() == Qt.CheckState.Checked:
+                    out.append((i, ped))
+            return out
 
         def ejecutar(self):
             base = self.c_srv.currentData()
@@ -1735,6 +1845,9 @@ def gui(ejecutar=True):
                 return QMessageBox.warning(self, "Pedidos", "Carga el Excel del ticket o pega los números.")
             if not self.e_usr.text() or not self.e_pwd.text():
                 return QMessageBox.warning(self, "Ingreso", "Falta usuario o clave.")
+            elegidos = self.marcados()                   # nuevo v2.4: solo las filas marcadas
+            if not elegidos:
+                return QMessageBox.warning(self, "Pedidos", "No hay ninguna fila marcada en la tabla.")
             probar = self.k_probar.isChecked()
             aplicar = self.k_aplicar.isChecked() and not probar
             falta = faltan(receta, aplicar)
@@ -1754,12 +1867,15 @@ def gui(ejecutar=True):
                 if SS and SS.solo_lectura():
                     return QMessageBox.warning(self, "Candado", "El candado de solo lectura está puesto.")
                 if QMessageBox.question(self, "Confirmar", "Se van a SUBIR y REPROCESAR hasta %d comprobante(s) en %s.\n"
-                                        "¿Seguir?" % (len(self.pedidos), base)) != QMessageBox.StandardButton.Yes:
+                                        "¿Seguir?" % (len(elegidos), base)) != QMessageBox.StandardButton.Yes:
                     return
             raiz = SS.carpeta_datos() if SS else os.path.dirname(os.path.abspath(__file__))
             self.carpeta = os.path.join(raiz, "reproceso_web", datetime.now().strftime("%Y%m%d_%H%M%S"))
-            self.t.setRowCount(0)
             self.resultados = []
+            for i, _ in elegidos:
+                it = self.t.item(i, 5)
+                if it is not None:
+                    it.setText("en cola…")
             self.b_ir.setEnabled(False)
             desde = self.d_desde.date().toPython()
             hasta = self.d_hasta.date().toPython()
@@ -1778,13 +1894,14 @@ def gui(ejecutar=True):
                         ok = guardar_acceso(base, usr, pwd, emi, pais)
                         self.p.linea.emit("Acceso guardado (cifrado) para %s." % base if ok else
                                           "No se guardó la clave: este equipo no tiene DPAPI (solo Windows).")
-                    for ped in self.pedidos:
+                    for i, ped in elegidos:
                         try:
                             r = procesar_pedido(cli, ped, self.carpeta, desde, hasta, aplicar, self.p.linea.emit,
                                                 probar=probar)
                         except Exception as ex:
                             r = dict(numero=ped["numero"], comprobante="", id="", estado_antes="", error="",
                                      accion="error", fixes=[], resultado=str(ex)[:200], archivos=[])
+                        r["_fila"] = i
                         self.resultados.append(r)
                         self.p.fila.emit(r)
                     self.p.fin.emit("")
@@ -1796,7 +1913,8 @@ def gui(ejecutar=True):
         def terminar(self, error):
             self.b_ir.setEnabled(True)
             if error.startswith("__pedidos__"):          # nuevo v2.2: terminó "Buscar rechazados"
-                self.l_ped.setText("%s sin autorizar encontrados en la web" % error[len("__pedidos__"):])
+                # cambio v2.4: los números quedan en la tabla, listos para elegir y ejecutar
+                self.cargar_pedidos(getattr(self, "_encontrados", []), "%d sin autorizar encontrados en la web")
                 return
             if error:
                 self.escribir("ERROR: " + error)

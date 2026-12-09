@@ -1,0 +1,13 @@
+# Solo para DESARROLLO (revisar y probar). No es el del .exe:
+# "Construir exe.bat" sigue instalando lo suyo en .venv_exe y no lee este archivo.
+# Instalar en .venv_dev con Python 3.12 (ver CALIDAD_DEV.md).
+
+# mismas versiones que el .exe, para que Pyright y las pruebas vean lo mismo
+PySide6-Essentials==6.6.3.1
+pyodbc==5.5.0
+
+# herramientas de calidad
+ruff==0.17.6
+pyright==1.1.414
+pytest==9.2.0
+pre-commit==4.7.0

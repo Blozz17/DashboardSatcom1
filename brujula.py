@@ -23,7 +23,7 @@ import re
 import sys
 from collections import OrderedDict
 
-VERSION = "1.1"  # cambio 1.1 (03/12/2026): errores de los SP de FLIP (id_apiclient repetido, sin datos de resumen, VAL_ERROR) no toman numero
+VERSION = "1.2"  # cambio 1.1 (03/12/2026): errores de los SP de FLIP (id_apiclient repetido, sin datos de resumen, VAL_ERROR) no toman numero
 
 try:
     import satcom_theme as ST
@@ -114,6 +114,15 @@ def _doctor(msg):
     return out[:3]
 
 
+def _prevencion(msg):
+    """[(patrón, texto)] de «prevencion» en reglas_pais.json para este mensaje (doctor_tramas.PREVENCION)."""
+    try:
+        import doctor_tramas as DR
+        return [(p, t) for p, t in getattr(DR, "PREVENCION", {}).items() if re.search(p, msg, re.I)]
+    except Exception:
+        return []
+
+
 def _cr_consecutivo(msg):
     """Hacienda CR, consecutivo ya usado (doctor_tramas.cr_consecutivo_usado): None si no aplica, "" si es el único
     error, o el texto del otro error."""
@@ -159,6 +168,8 @@ def analizar_uno(msg, pais="", origen="bd", tiene_numero=True, veces=1):
     for causa, acc in especificas[:2]:
         if acc and acc not in pasos:
             pasos.append(acc)
+    for _pat, _prev in _prevencion(msg)[:1]:             # nuevo 1.2 (tickets Zoho 09/12/2026): cómo evitar que se repita
+        pasos.append("Prevención: " + _prev)
     if origen == "simphony" and herr == SIMPHONY:
         pasos.append("Abrir «Simphony: reenviar o reprocesar» con el cheque: decide si se reenvía con el mismo número "
                      "o se reprocesa (ensayo y modo prueba por defecto).")
@@ -170,7 +181,7 @@ def analizar_uno(msg, pais="", origen="bd", tiene_numero=True, veces=1):
              PN.A_MISMO: "No: mismo número", PN.A_WEB: "No: el mismo documento"}.get(accion, "—")
     if accion == PN.A_REVISAR and p["causa"] == "validacion" and p.get("llego") is False and tiene_numero:
         gasta = "No: mismo número (no llegó al ente)"     # n31: se corrige el dato y se reprocesa con el mismo número
-    if p["causa"] in ("id_repetido", "folio_cero") or (p["causa"] == "identificacion" and "VAL_ERROR" in msg.upper()):
+    if p["causa"] in ("id_repetido", "folio_cero", "sin_detalles") or (p["causa"] == "identificacion" and "VAL_ERROR" in msg.upper()):
         gasta = "No: falló al armar el comprobante (FLIP), no tomó número"    # nuevo 1.1 (HRSJ 03/12)
     if p["causa"] == "diferencias_pago":                 # n32: SRI 52, se corrige y se reenvía con el mismo secuencial
         gasta = "No: mismo secuencial (Ecuador)" if pais == "EC" else "—"

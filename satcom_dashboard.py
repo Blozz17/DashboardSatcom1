@@ -71,6 +71,7 @@ from datetime import date, datetime, timedelta
 VERSION = "3.10"                                           # (queda 3.10: una prueba existente lo fija) cambio 3.11 02/12/2026 (Julian): inicio por sistema («¿De qué quieres trabajar hoy?»: Opera, Simphony, Micros, Servidor) sin «Más». 3.10 (noche): la tarjeta Pendientes dice cómo quedó la última revisión, aviso urgente 1 vez al día, «Informe del día» en Seguir, trama ofuscada pegada en el buscador, Desofuscador en Más, «¿Qué hago con este rechazo?» en Más. Antes 3.9: rediseño, inicio con Pendientes, Buscar folio, Salud del servidor y Más. Antes 3.8 (01/12/2026): tarjeta Cheques de Micros a mySatcom. Antes 3.7 (30/11/2026): tarjeta Reemisión Costa Rica. Antes 3.6.1: módulo Reenvío Simphony. Antes 3.6: inicio nuevo (bandeja arriba, módulos por grupo, chips de caso y candado, menú Ajustes)
 # programa, botón Ctrl+K y Esc de la paleta, carpetas con FLIP-*.xml en la bandeja y el lote, "Auditar el último log",
 # config/checklists/bitácora/radar_bd dañados ya no revientan las vistas, el buscador baja un nivel de subcarpetas
+# nuevo 07/12/2026 (Julian, caso HRI): tarjeta «Buscar en EnvioTrama» (envio_trama.py 1.0) en Opera y Servidor
 # cambio v3.4: tramas cp1252/UTF-16, .xml sueltos en el buscador, --buscar vacío, RX inválido ya no sale "correcta",
 # RX suelto en el lote, log sin respuestas queda por revisar
 # cambio v3.3: paquete con Reproceso web 2.1, Doctor 1.13 y Diagnóstico 1.6
@@ -197,6 +198,13 @@ MODULOS = [
                      "sc_flip_emisor y los ejecuta con ese id_apiclient dentro de una transacción que se deshace "
                      "(ROLLBACK). Marca el que devuelve vacío o falla, avisa del peso de las bases (tope de Express), "
                      "muestra el JSON del caso a pantalla completa y arma los scripts del arreglo para SSMS."),
+    dict(clave="envio_trama", grupo="diagnosticar",   # nuevo 07/12/2026 (Julian, caso HRI): Buscar en EnvioTrama 1.0
+         corta="El IdComprobante de una factura de EnvioTrama por número, huésped o folio",
+         nombre="Buscar en EnvioTrama", icono="rx", tecla="",
+         script="envio_trama.py", args=[],
+         descripcion="En los hoteles con el servicio Satcom.EnvioTrama (FLIP a mySatcom en la nube): escribes la factura, "
+                     "el huésped o el folio y busca en FTP\\Entrada, Procesados y los logs logRoot del servicio. Dice dónde "
+                     "está, el ESTADO que respondió mySatcom y el IdComprobante. Solo lee; del config no toma claves."),
 ]
 
 # nuevo v3.9 (rediseño 02/12/2026): el inicio muestra solo estas tarjetas; las demás van en «Más» (tarjeta y Ctrl+K).
@@ -233,6 +241,7 @@ SISTEMAS_DE = {
     "micros_carga": ("micros",),
     "diagnostico": ("servidor",), "pulso": ("servidor",), "conciliador": ("servidor",), "rescate": ("servidor",),
     "diagnostico_sp": ("servidor",),
+    "envio_trama": ("opera", "servidor"),                # nuevo 07/12: Buscar en EnvioTrama
 }
 for _m in MODULOS:
     _m["sistemas"] = SISTEMAS_DE.get(_m["clave"], ("servidor",))

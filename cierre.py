@@ -15,7 +15,7 @@ import csv
 import io
 from collections import OrderedDict, defaultdict
 
-VERSION = "1.2"                                          # 1.2: «Autorizado» si Pendientes verificó el reenvío. 1.1: firma por vencer aparte y asunto de solo aviso. 1.0 02/12/2026: primera versión
+VERSION = "1.3"                                          # 1.2: «Autorizado» si Pendientes verificó el reenvío. 1.1: firma por vencer aparte y asunto de solo aviso. 1.0 02/12/2026: primera versión
 
 PAISES = {"EC": "Ecuador", "CR": "Costa Rica", "CO": "Colombia", "BO": "Bolivia"}
 ENTE = {"EC": "el SRI", "CR": "Hacienda", "CO": "la DIAN", "BO": "el SIN"}
@@ -51,6 +51,12 @@ CAUSA_CLIENTE = {
               "Antes de crear una forma de pago, impuesto o cargo nuevo en Simphony, avisarnos para configurarlo."),
     "sin_respuesta_pos": ("El servicio de facturación del punto de venta no respondió cuando se cerró el cheque.",
                           "Si se repite, avisarnos en el momento para revisar el servicio."),
+    "cuis_bo": ("El punto de venta no tenía un código CUIS vigente en el SIN, por eso no se pudo obtener el CUFD diario y "
+                "el documento no se emitió.",
+                "Mantener vigente el CUIS de cada punto de venta en el SIAT; avisarnos si cambia un punto o sucursal."),
+    "sin_detalles": ("La factura se armó sin líneas porque un cargo del folio no tenía grupo configurado para la "
+                     "factura electrónica.",
+                     "Revisar que todos los códigos de cargo (TrxCode) nuevos tengan su grupo configurado."),
     "ya_en_ente": ("%(ente_may)s ya tenía o estaba procesando el documento: no hacía falta volver a enviarlo.", ""),
     "no_llego": ("Opera no llegó a enviar el folio al servicio de facturación (el servicio no respondió en ese "
                  "momento).",
