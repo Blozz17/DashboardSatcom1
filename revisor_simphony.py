@@ -38,7 +38,7 @@ from datetime import datetime
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-VERSION = "1.2"  # cambio 1.1 (03/12/2026): ve rechazos con TF_ESTADO 0 por TF_ESTADO_COMPROBANTE. Antes: cambio: CSV en carpeta nueva; abre aunque lo lancen desde otra carpeta
+VERSION = "1.3"  # cambio 1.3 (09/12/2026): detecta el mismo numero de cheque con distinto GUID (secuencial cruzado entre estaciones, ticket 41439). cambio 1.2 previo; cambio 1.1 (03/12/2026): ve rechazos con TF_ESTADO 0 por TF_ESTADO_COMPROBANTE. Antes: cambio: CSV en carpeta nueva; abre aunque lo lancen desde otra carpeta
 
 DOCUMENTS = r"C:\Micros\Harmonized\Documents"
 RESOURCES = (r"C:\mySatcom\Satcom.POS.API\Resources", r"C:\SATCOM\Satcom.POS.API\Resources")
@@ -235,6 +235,25 @@ def _causa(motivo):
     return "", ""
 
 
+def cruces(filas):
+    """[(fila, texto)] para las filas cuyo número de cheque se repite con otro GUID el mismo día (secuencial cruzado
+    entre estaciones/RVC de Simphony: la factura queda rechazada por secuencia o se pisa con otra). No mira los ceros."""
+    grupos = {}
+    for f in filas:
+        n = str(f.get("cheque") or "").strip().lstrip("0")
+        if not n:
+            continue
+        dia = str(f.get("fecha") or "")[:10]
+        grupos.setdefault((n, dia), []).append(f)
+    out = []
+    for (n, dia), fs in grupos.items():
+        if len({str(f.get("guid")) for f in fs}) > 1:
+            rvcs = sorted({str(f.get("rvc") or "?") for f in fs})
+            for f in fs:
+                out.append((f, "Cheque %s repetido en %d documentos distintos (RVC %s)" % (n, len(fs), ", ".join(rvcs))))
+    return out
+
+
 def revisar(documents=DOCUMENTS, resources=None, cheque="", ahora=None):
     """dict(filas=[...], mapeos=..., carpetas=[...], documents, resources). Cada fila: archivo, carpeta, cheque, rvc,
     fecha, total, estado, motivo, causa, accion, faltan=[(que, detalle)]."""
@@ -285,6 +304,11 @@ def revisar(documents=DOCUMENTS, resources=None, cheque="", ahora=None):
         filas.append(dict(archivo=p["archivo"], carpeta=p["carpeta"], cheque=p["cheque"], rvc=p["rvc"], fecha=p["fecha"],
                           total=p["total"], tipo=p["tipo"], guid=p["guid"] or k, estado=estado, motivo=motivo,
                           causa=causa, accion=accion, faltan=faltan))
+    for f, c in cruces(filas):
+        f["cruce"] = c
+        if not f["accion"]:
+            f["accion"] = ("Secuencial de cheque repetido entre estaciones: en EMC revisar que cada estación (WS) tenga su propio "
+                           "rango de Check Number y reprocesar el cheque rechazado sin reutilizar el número.")
     orden = {"RECHAZADO": 0, "SIN RESPUESTA": 1, "EN CURSO": 2, "APROBADO": 3}
     filas.sort(key=lambda f: (orden.get(f["estado"], 9), -len(f["faltan"]), f["fecha"]))
     carpetas = ["%s\\%s" % (a, b) for a, b in CARPETAS if os.path.isdir(os.path.join(documents, a, b))]
@@ -311,6 +335,9 @@ def resumen(res):
             sin_mapeo[det] += 1
     for det, n in sin_mapeo.items():
         lineas.append("FALTA MAPEO  %s  (%d cheque(s))" % (det, n))
+    for f in fs:
+        if f.get("cruce"):
+            lineas.append("SECUENCIAL CRUZADO  %s" % f["cruce"])
     for f in fs:
         if f["estado"] in ("RECHAZADO", "SIN RESPUESTA"):
             lineas.append("%-13s cheque %s RVC %s %s total %s  %s" % (f["estado"], f["cheque"] or "?", f["rvc"] or "?",
