@@ -106,7 +106,7 @@ CAUSAS = [
      r"sin detalles|no tiene detalles|no devuelve detalles", False),
     # nuevo 1.4 (tickets de reprocesos 09/12/2026): control de fecha de reproceso (EC) y dirección inválida (CR)
     ("ventana_fecha", "Ecuador: reproceso fuera de la fecha permitida (venció la ventana de 24 h)",
-     r"EmisoresNoValidaFechaProcesoEC|fecha de emisi[oó]n.{0,80}(anterior|no (est[aá] )?permit|fuera de|control)", False),
+     r"EmisoresNoValidaFechaProcesoEC|fecha de emisi[oó]n.{0,80}(anterior|no (est[aá] )?permit|fuera de|control|es diferente a la fecha de proceso)", False),
     ("direccion_cr", "Costa Rica: dirección del receptor inválida",
      r"direcci[oó]n.{0,80}inv[aá]lid|(provincia|cant[oó]n|distrito).{0,60}(inv[aá]lid|no (existe|v[aá]lid|corresponde))", True),
     ("folio_cero", "Sin datos de resumen (¿folio en cero o timeout del SP?)",

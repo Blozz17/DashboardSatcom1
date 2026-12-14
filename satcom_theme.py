@@ -25,7 +25,7 @@ Inter, Space Grotesk y JetBrains Mono. Sin ellas se usan Segoe UI, Bahnschrift y
 """
 import os
 
-VERSION = "2.4"  # cambio v2.4 (04/12): filas de 5+ botones bajan de linea (FilaFlexible, sin textos cortados). Antes 2.3.1: el trazo de las secciones no revienta con los temas del
+VERSION = "2.5"  # cambio v2.5 (11/12): desplegables y pestañas sin fondo blanco. Antes v2.4 (04/12): filas de 5+ botones bajan de linea (FilaFlexible, sin textos cortados). Antes 2.3.1: el trazo de las secciones no revienta con los temas del
 # dashboard que no traen line_fuerte (Negro y dorado, Negro y plata, Crema y dorado) (prueba completa 27/11/2026)
 # cambio v2.3: ajustes() para el modo portable (satcom_sesion)
 
@@ -159,6 +159,19 @@ QMenu::item:selected { background: @accent_soft; color: @accent_hover; }
 QMenu::separator { height: 1px; background: @line; margin: 5px 8px; }
 QMessageBox { background: @surface; }
 QMessageBox QLabel { font-size: 13px; }
+
+/* cambio 2.5 (11/12): sin fondos blancos en desplegables y pestañas */
+QComboBox QAbstractItemView, QComboBox QListView { background: @surface2; color: @ink; border: 1px solid @line_fuerte;
+                       outline: none; selection-background-color: @accent_soft; selection-color: @accent_hover; }
+QComboBox QAbstractItemView::item { min-height: 24px; padding: 4px 10px; color: @ink; background: transparent; }
+QComboBox QAbstractItemView::item:selected, QComboBox QAbstractItemView::item:hover { background: @accent_soft; color: @accent_hover; }
+QListView, QListWidget, QTreeView, QTreeWidget { background: @surface; color: @ink; border: 1px solid @line; }
+QTabWidget::pane { background: @surface; border: 1px solid @line; border-radius: 10px; top: -1px; }
+QTabBar { background: transparent; }
+QTabBar::tab { background: transparent; color: @muted; padding: 7px 14px; border: 1px solid transparent; }
+QTabBar::tab:selected { color: @accent_hover; border-bottom: 2px solid @accent; font-weight: 600; }
+QTabBar::tab:hover { color: @ink; }
+QGroupBox { background: transparent; }
 """
 
 

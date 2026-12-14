@@ -56,7 +56,7 @@ except ImportError:
     pytds = None
 
 APP_TITULO = "Reprocesador de tramas"
-VERSION = "2.9.3"                  # cambio 2.9.2 (03/12/2026): al restaurar con emitidos no baja filas que subieron; modo a mano devuelve el secuencial enseguida; regla CR en «anterior»; fila sugerida por el número de la BD; usuario del API cifrado y sin respaldo b64. 2.9.1: config y ofuscación desde satcom_core. 2.9: Basic del API con credenciales ofuscadas (probado en lab: en claro da 401) y HTTP 200 sin número fiscal cuenta como error
+VERSION = "2.9.4"                  # cambio 2.9.4 (11/12/2026): búsqueda por rango de números (244046..244078, 244046..78, «desde 46 hasta 78» con el prefijo); solo arma la lista de valores. 2.9.2 (03/12/2026): al restaurar con emitidos no baja filas que subieron; modo a mano devuelve el secuencial enseguida; regla CR en «anterior»; fila sugerida por el número de la BD; usuario del API cifrado y sin respaldo b64. 2.9.1: config y ofuscación desde satcom_core. 2.9: Basic del API con credenciales ofuscadas (probado en lab: en claro da 401) y HTTP 200 sin número fiscal cuenta como error
 # cambio v2.8: Configurar del API se llena con UsuarioAPI/ClaveAPI/ApiUrl del mySatcom.config
 # cambio v2.7: el envío con secuencial ya no se cuelga (espera de bloqueo acotada y aviso de quién bloquea)
 # cambio v2.6: la prueba del API ubica el puerto donde responde FLIP (lab: 9011 era ApiV5)
@@ -813,8 +813,11 @@ CAMPOS_BUSQUEDA = [("Número de comprobante", "numero_comprobante"), ("ID", "id"
 MODOS_COINCIDENCIA = ["Automática", "Exacta", "Termina en", "Contiene"]
 
 
-def separar_valores(texto: str) -> list:
-    """'0092199123,413414134 143414134' -> ['0092199123', '413414134', '143414134'] (sin repetidos)."""
+def separar_valores(texto: str, rangos: bool = False) -> list:
+    """'0092199123,413414134 143414134' -> ['0092199123', '413414134', '143414134'] (sin repetidos).
+    rangos=True (2.9.4): antes expande '244046..78' y similares (ver expandir_rangos; puede lanzar ValueError)."""
+    if rangos:
+        texto = expandir_rangos(texto)
     vistos, out = set(), []
     for v in re.split(r"[,\s;|]+", texto.strip()):
         v = v.strip().strip("'\"")
@@ -822,6 +825,35 @@ def separar_valores(texto: str) -> list:
             vistos.add(v)
             out.append(v)
     return out
+
+
+MAX_RANGO = 500          # tope de numeros que genera un rango (la consulta admite 2000 parametros)
+_RANGO = re.compile(r"(?<![\w.-])((?:[A-Za-z0-9]+-)*)(\d+)(\.\.|-)(\d+)(?![\w.-])")
+
+
+def expandir_rangos(texto: str, maximo: int = MAX_RANGO) -> str:
+    """nuevo 2.9.4: '244046..244078', '244046-78', '244046 hasta 78' o 'desde 244046 hasta 244078' -> lista de numeros
+    separados por espacio (solo arma la lista; no busca ni envia nada). El fin puede ser corto: se completa con el
+    inicio (244046..78 = 244046..244078). Se conserva el prefijo (002-001-000244046..78) y los ceros a la izquierda.
+    El guion solo vale como rango si el inicio tiene 4 o mas digitos y el fin no es mas largo (001-001-000000100 NO es rango)."""
+    t = re.sub(r"\b(?:desde|del)\s+(?=\d)", "", texto, flags=re.I)
+    t = re.sub(r"(?<=\d)\s+(?:hasta|al?)\s+(?=\d)|(?<=\d)\s*[\u2013\u2014]\s*(?=\d)|\s*\.\.+\s*", "..", t, flags=re.I)
+
+    def sub(m):
+        pref, a, sep, b = m.group(1), m.group(2), m.group(3), m.group(4)
+        if sep == "-" and (len(a) < 4 or len(b) > len(a)):
+            return m.group(0)                      # no es rango: es un numero con guiones
+        fin = a[:len(a) - len(b)] + b if len(b) < len(a) else b
+        ini_n, fin_n = int(a), int(fin)
+        if fin_n < ini_n:
+            if sep == "-":
+                return m.group(0)
+            raise ValueError(f"Rango al revés: {pref}{a}..{b} (el fin {fin_n} es menor que el inicio {ini_n}).")
+        n = fin_n - ini_n + 1
+        if n > maximo:
+            raise ValueError(f"El rango {pref}{a}..{b} trae {n} números; el máximo es {maximo}. Acótalo.")
+        return " ".join(pref + str(i).zfill(len(a)) for i in range(ini_n, fin_n + 1))
+    return _RANGO.sub(sub, t)
 
 
 def _like_escape(v: str) -> str:
@@ -6229,13 +6261,27 @@ class Ventana(QMainWindow):
         izq.addWidget(flujo(par("Buscar por", self.cb_campo), par("Coincidencia", self.cb_coinc)))
         self.txt_comp = editor(ajustar=True, alto=64)
         self.txt_comp.setToolTip("Uno o varios valores separados por coma, espacio o salto de línea.\n"
-                                 "Ej: 0092199123,413414134,143414134\nVacio = todos (con los demás filtros).")
-        self.txt_comp.setPlaceholderText("Pega aquí los valores (separados por coma, espacio o salto de línea). "
+                                 "Ej: 0092199123,413414134,143414134\nRango: 244046..244078, 244046..78 o 244046 hasta 78 (solo arma la lista).\n"
+                                 "Vacio = todos (con los demás filtros).")
+        self.txt_comp.setPlaceholderText("Pega aquí los valores (coma, espacio o salto de línea) o un rango: 244046..78. "
                                          "Vacío = todos")
         self.txt_comp.textChanged.connect(self._contar_valores)
         izq.addWidget(self.txt_comp)
         self.lbl_valores = etiqueta()
         izq.addWidget(self.lbl_valores)
+        # nuevo 2.9.4: rango rápido (solo escribe el rango en el cuadro; la búsqueda sigue siendo la de siempre)
+        self.e_rg_pref = campo(ancho=130, ayuda="Parte fija del número (ej. 2440 o 002-001-0002440). Puede ir vacía si "
+                                                "pones los números completos en Desde y Hasta.")
+        self.e_rg_desde = campo(ancho=90, ayuda="Primer número (ej. 46, o el número completo 244046)")
+        self.e_rg_hasta = campo(ancho=90, ayuda="Último número, incluido (ej. 78)")
+        self.e_rg_pref.setPlaceholderText("2440")
+        self.e_rg_desde.setPlaceholderText("46")
+        self.e_rg_hasta.setPlaceholderText("78")
+        izq.addWidget(flujo(par("Rango rápido · prefijo", self.e_rg_pref), par("desde", self.e_rg_desde),
+                            par("hasta", self.e_rg_hasta),
+                            boton("Poner rango", "plano", self._poner_rango,
+                                  "Escribe el rango en el cuadro de valores (ej. 244046..244078). Solo arma la lista: "
+                                  "no busca ni envía nada.")))
         bv.addLayout(izq, 3)
         self.e_emisor = campo(ancho=110, ayuda="Solo un emisor (opcional)")
         self.e_desde = campo(ancho=110, ayuda="Fecha IN desde (aaaa-mm-dd). 'Hoy' llena las dos fechas.")
@@ -6833,16 +6879,40 @@ class Ventana(QMainWindow):
 
     def _limpiar_filtros(self):
         self.txt_comp.clear()
-        for e in (self.e_emisor, self.e_desde, self.e_hasta):
+        for e in (self.e_emisor, self.e_desde, self.e_hasta, self.e_rg_pref, self.e_rg_desde, self.e_rg_hasta):
             e.clear()
         self.cb_estado.setCurrentIndex(0)
         self.cb_coinc.setCurrentIndex(0)
         self._contar_valores()
 
+    def _poner_rango(self):
+        """nuevo 2.9.4: prefijo + desde / hasta -> 'pref+desde..pref+hasta' en el cuadro de valores (no busca)."""
+        pref, d, h = (e.text().strip() for e in (self.e_rg_pref, self.e_rg_desde, self.e_rg_hasta))
+        if not (d.isdigit() and h.isdigit()):
+            advertir(self, "Rango", "Pon 'desde' y 'hasta' con solo dígitos (ej. 46 y 78).")
+            return
+        if len(h) > len(d):
+            advertir(self, "Rango", "'hasta' tiene más dígitos que 'desde'. Usa el mismo largo (ej. 046 y 078).")
+            return
+        tok = f"{pref}{d}..{h}"                      # el fin corto se completa con el inicio
+        try:
+            expandir_rangos(tok)
+        except ValueError as ex:
+            advertir(self, "Rango", str(ex))
+            return
+        ya = self.txt_comp.toPlainText().strip()
+        self.txt_comp.setPlainText((ya + "\n" if ya else "") + tok)
+
     def _contar_valores(self):
-        n = len(separar_valores(self.txt_comp.toPlainText()))
-        pintar(self.lbl_valores, f"{n} valor(es) a buscar" if n else "Valores separados por coma · vacío = todos",
-               "ok" if n else "muted")
+        txt = self.txt_comp.toPlainText()
+        try:
+            n = len(separar_valores(txt, rangos=True))
+        except ValueError as ex:
+            pintar(self.lbl_valores, str(ex), "bad")
+            return
+        sueltos = len(separar_valores(txt))
+        pintar(self.lbl_valores, (f"{n} valor(es) a buscar" + (" · con rango" if n != sueltos else ""))
+               if n else "Valores separados por coma · rango: 244046..78 · vacío = todos", "ok" if n else "muted")
 
     def _cambiar_modo_busqueda(self):
         fuente = self._fuente()
@@ -6933,7 +7003,7 @@ class Ventana(QMainWindow):
             if e.text().strip() and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", e.text().strip()):
                 raise ValueError(f"'{n}' debe tener formato aaaa-mm-dd.")
         campo_ = dict(CAMPOS_BUSQUEDA).get(self.cb_campo.currentText(), "numero_comprobante")
-        filtros = {"valores": separar_valores(self.txt_comp.toPlainText()), "campo": campo_,
+        filtros = {"valores": separar_valores(self.txt_comp.toPlainText(), rangos=True), "campo": campo_,
                    "modo": self.cb_coinc.currentText(),
                    "desde": self.e_desde.text().strip(), "hasta": self.e_hasta.text().strip(),
                    "emisor": self.e_emisor.text().strip(), "estado": self.cb_estado.currentText()}

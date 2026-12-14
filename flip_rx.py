@@ -51,7 +51,7 @@ import sys
 import unicodedata
 from collections import OrderedDict, defaultdict
 
-VERSION = "1.24"                                         # 03/12/2026: 1.24 botón «JSON a pantalla completa» (visor_json, con búsqueda) para el RX del folio elegido; 02/12/2026: 1.23 el consecutivo de Colombia se limpia si se escribe con prefijo; 1.22 veredicto del folio al buscar en la BD; 1.21 cargar tramas ofuscadas (exporte de SSMS o trama pegada); 1.20 buscar en la BD (log_tramas_flip, solo lectura); 1.19 buscar por nombre (huésped, pagador, empresa); 1.18: un RX con estructura rara (FolioInfo lista, montos texto) ya no revienta
+VERSION = "1.25"                                         # 11/12/2026: 1.25 «Crear config desde trama» separa los hoteles que comparten NIT (BHA/BIH): el hotel se pide por cada trama y se reconoce por el Punto de la trama; el folio se busca solo entre los del hotel elegido; 03/12/2026: 1.24 botón «JSON a pantalla completa» (visor_json, con búsqueda) para el RX del folio elegido; 02/12/2026: 1.23 el consecutivo de Colombia se limpia si se escribe con prefijo; 1.22 veredicto del folio al buscar en la BD; 1.21 cargar tramas ofuscadas (exporte de SSMS o trama pegada); 1.20 buscar en la BD (log_tramas_flip, solo lectura); 1.19 buscar por nombre (huésped, pagador, empresa); 1.18: un RX con estructura rara (FolioInfo lista, montos texto) ya no revienta
 # cambio v1.17: modulo de trama de Ecuador (_trama_ec)
 
 HDR = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d[.,]\d+) \| (T\d+) \| (P\d+) \| (\w+)\s*\|: ?(.*)$")
@@ -1844,6 +1844,8 @@ def config_desde_trama(raiz):
     g = lambda tag: (raiz.findtext(tag) or "").strip()
     tipo = TRAMA_TIPO_DE_CODIGO.get(g("Codigo"), "FACTURA")
     cfg = {k: g(k) for k in ("CodigoEmisor", "RazonSocialEmisor", "Establecimiento", "RucEmisor") if g(k)}
+    if g("Punto"):
+        cfg["Punto"] = g("Punto")                        # v1.25: distingue puntos/hoteles con el mismo NIT (BHA = BGF, BIH = CMF)
     cfg["DocAmts"] = any((c.findtext("Descripcion") or "").strip().upper() == "DOC-AMTS"
                          for c in raiz.findall("InformacionAdicional/Campo"))
     fps = {(p.findtext("CodigoFormaPago") or "").strip(): (p.findtext("FormaPagoColombia") or "").strip()
@@ -1936,12 +1938,30 @@ def _salida_ec(texto):
     return "\n".join(out)
 
 
-def buscar_tx_de_trama(raiz, txs):
-    """El folio del log que corresponde a la trama: por CodigoControl (FiscalFolioId) y si no, por FOLIO/BILLNO."""
+def hotel_por_punto(raiz):
+    """v1.25: el hotel de la trama segun el Punto con que se guardo su config (dos hoteles pueden compartir NIT).
+    Devuelve el HotelCode o '' si el Punto no es de ningun hotel (o es de mas de uno)."""
+    punto = (raiz.findtext("Punto") or "").strip().upper()
+    if not punto:
+        return ""
+    todos = dict(TRAMA_CONFIG)
+    ruta = ruta_trama_config()
+    if os.path.isfile(ruta):
+        try:
+            todos.update(json.load(open(ruta, encoding="utf-8-sig")))
+        except (ValueError, OSError, AttributeError):
+            pass
+    hallados = [h for h, c in todos.items() if isinstance(c, dict) and str(c.get("Punto") or "").strip().upper() == punto]
+    return hallados[0] if len(hallados) == 1 else ""
+
+
+def buscar_tx_de_trama(raiz, txs, hotel=None):
+    """El folio del log que corresponde a la trama: por CodigoControl (FiscalFolioId) y si no, por FOLIO/BILLNO.
+    v1.25: con hotel, solo entre los folios de ese hotel (BillNo y FolioNo se repiten entre hoteles)."""
     ctrl = (raiz.findtext("CodigoControl") or "").strip()
     nums = {(c.findtext("Valor") or "").strip() for c in raiz.findall("InformacionAdicional/Campo")
             if re.sub(r"\W", "", (c.findtext("Descripcion") or "").upper()) in ("FOLIO", "BILLNO")} - {""}
-    con_rx = [x for x in (txs or []) if x["json"] is not None]
+    con_rx = [x for x in (txs or []) if x["json"] is not None and (not hotel or x["hotel"] == hotel)]
     return (next((x for x in con_rx if ctrl and x["fiscalid"] == ctrl), None)
             or next((x for x in con_rx if x["bill"] in nums or x["folio"] in nums), None))
 
@@ -1952,7 +1972,8 @@ def procesar_trama(ruta_trama, hotel=None, txs=None):
     texto, raiz = leer_trama(ruta_trama)
     origen_trama_valido(raiz)
     tipo, bloque, folio = config_desde_trama(raiz)
-    t = buscar_tx_de_trama(raiz, txs)
+    hotel = hotel or hotel_por_punto(raiz)               # v1.25: por el Punto de la trama si no lo dieron
+    t = buscar_tx_de_trama(raiz, txs, hotel)
     folio = t["bill"] if t else (folio or (raiz.findtext("CodigoControl") or "?").strip())
     hotel = hotel or (t["hotel"] if t else "")
     if not hotel:
@@ -2007,7 +2028,7 @@ def validar_tramas(rutas, hotel=None, txs=None):
     for f in archivos:
         nombre = os.path.basename(f)
         try:
-            r = procesar_trama(f, hotel, txs)
+            r = procesar_trama(f, hotel.get(f) if isinstance(hotel, dict) else hotel, txs)   # v1.25: hotel por trama
         except Exception as ex:                               # una trama mala no frena el lote
             filas.append((nombre, "?", "?", "RECHAZADA", str(ex)))
             continue
@@ -3440,37 +3461,40 @@ def gui(iniciales=None, tol=0.01, ejecutar=True, modo="rx"):
                 return
             self.cfg.setValue("carpeta_trama", os.path.dirname(rutas[0]))
             hotel = None
+            por_trama = {}                                    # v1.25: ruta -> hotel (cada trama su hotel)
             try:
-                halladas = []
                 for r in rutas:
                     _, raiz = leer_trama(r)
-                    halladas.append(buscar_tx_de_trama(raiz, self.txs))
+                    h = hotel_por_punto(raiz)
+                    if not buscar_tx_de_trama(raiz, self.txs, h or None):
+                        sugerido = h or (self.sel or {}).get("hotel") or next((x["hotel"] for x in self.txs if x["hotel"]), "")
+                        pto = (raiz.findtext("Punto") or "").strip()
+                        h, ok = QInputDialog.getText(
+                            self, "Hotel de la trama",
+                            "%s (Punto %s) no está en el log cargado.\nHotelCode de Opera (vacío = omitir esta trama):" % (
+                                os.path.basename(r), pto or "?"), text=sugerido)
+                        if not ok:
+                            return
+                        h = h.strip().upper()
+                        if not h:
+                            continue
+                    por_trama[r] = h or None
             except Exception as ex:
                 return QMessageBox.warning(self, "No se pudo leer la trama", "%s\n\n%s" % (r, ex))
-            if not all(halladas):
-                sugerido = (self.sel or {}).get("hotel") or next((x["hotel"] for x in self.txs if x["hotel"]), "")
-                faltan = sum(1 for h in halladas if not h)
-                hotel, ok = QInputDialog.getText(
-                    self, "Hotel de las tramas",
-                    "%s no está en el log cargado.\nHotelCode de Opera (vacío = omitir esas tramas):" % (
-                        "El folio de la trama" if len(rutas) == 1 else "%d de %d tramas" % (faltan, len(rutas))),
-                    text=sugerido)
-                if not ok:
-                    return
-                hotel = hotel.strip().upper() or None
-                if hotel is None and len(rutas) == 1:
-                    return
+            rutas = [r for r in rutas if r in por_trama]
+            if not rutas:
+                return
             self.decir("Procesando %s…" % plural(len(rutas), "trama", "tramas"), 0)
             QApplication.processEvents()
             if len(rutas) == 1:
                 try:
-                    hotel, ruta_cfg, inf = crear_config_desde_trama(rutas[0], hotel, self.txs)
+                    hotel, ruta_cfg, inf = crear_config_desde_trama(rutas[0], por_trama[rutas[0]], self.txs)
                 except (ValueError, OSError) as ex:
                     self.decir("")
                     return QMessageBox.warning(self, "No se pudo crear la config", str(ex))
                 msg = "Config de %s guardada en %s" % (hotel, ruta_cfg)
             else:
-                inf = validar_tramas(rutas, hotel, self.txs)
+                inf = validar_tramas(rutas, por_trama, self.txs)
                 msg = inf[0]
             self.textos["aud"] = "\n".join(inf)
             lineas = []

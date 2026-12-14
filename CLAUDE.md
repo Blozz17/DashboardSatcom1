@@ -139,7 +139,7 @@ bandeja del sistema, aviso urgente una vez al día (POR VENCER), «Seguir donde 
 | Diagnóstico de SP | `diagnostico_sp.py` | 1.2 | Nuevo 03/12 (ver §8). 1.1: búsqueda flexible (ceros de más/menos), impuestos globales vacíos con IVA por línea = aviso, cuenta solo líneas. 1.2: busca por folio/BillNo (flip_folioheaderinfo + fecha), avisa folio en cero (grossamount 0) e id_apiclient repetido |
 | Rescate FTP | `rescate_ftp.py` | 1.5 | Arma el PowerShell que ubica archivos en el FTP de mySatcom por fechas o documentos (también desde Excel/CSV) y los junta en Descargas |
 | Chequeo del servidor | `diagnostico_mysatcom.py --pulso` | — | Solo Ctrl+K (va en Salud del servidor) |
-| Conciliador de consecutivos | `conciliador.py` | 1.1.1 | Solo Ctrl+K. Cruza log_tramas_flip con sc_emision_documento: repetidos, folios dobles, huecos, números sobre el siguiente; rechazos. Solo lectura. Lo usa Pendientes |
+| Conciliador de consecutivos | `conciliador.py` | 1.3 | Solo Ctrl+K. Cruza log_tramas_flip con sc_emision_documento: repetidos, folios dobles, huecos, números sobre el siguiente; rechazos. Solo lectura. Lo usa Pendientes. **1.3 (11/12):** agrupa los intentos por **hotel + FolioNo + tipo** (de la trama), no por id_externo; sin FolioNo usa id_externo. Cada hallazgo trae `folio` (FolioNo) e `id_externo` del último intento; el T-SQL también (SQL 2016+) |
 | Reproceso web mySatcom | `reproceso_web.py` | 2.4 | (compartido) |
 | Buscar en EnvioTrama | `envio_trama.py` | 1.0 | (compartido con Opera) |
 
@@ -400,7 +400,7 @@ Después del arreglo del SP devolvió el cliente completo. Julian también revis
 
 ## 12. Abierto / por confirmar
 
-1. **Probado en el CAPS de MARINA (04/12):** el .exe Qt 6.6.3.1 abre; secuencial en ensayo OK (63980–63982, ROLLBACK); diagnóstico 5217 → cheque 28539 OK. Arreglado en el paquete del 04/12: buscador sin config, serie en carpetas, «5217» en una hora, carpetas «No responde», botones cortados, Swagger 404. Falta probar ese paquete allá (Traer problemas, Salud, Detener). Pendiente aparte: conciliador agrupando por FolioNo en vez de id_externo (Julian: «Ahora no»). TF_ESTADO_COMPROBANTE en `diagnostico_mysatcom.py`: hecho en 1.8.6 (T-SQL de reproceso).
+1. **Probado en el CAPS de MARINA (04/12):** el .exe Qt 6.6.3.1 abre; secuencial en ensayo OK (63980–63982, ROLLBACK); diagnóstico 5217 → cheque 28539 OK. Arreglado en el paquete del 04/12: buscador sin config, serie en carpetas, «5217» en una hora, carpetas «No responde», botones cortados, Swagger 404. Falta probar ese paquete allá (Traer problemas, Salud, Detener). Conciliador por FolioNo: hecho en 1.3 (11/12, sin compilar). TF_ESTADO_COMPROBANTE en `diagnostico_mysatcom.py`: hecho en 1.8.6 (T-SQL de reproceso).
 2. CR: tabla real del secuencial de MARINA (fiscalDB en SQL Server); código de referencia 16 en la reemisión; paso 3 opcional (subir lotes a testing/producción desde la herramienta).
 3. Bolivia: revisar en Opera/FLIP por qué no viaja el CAJERO en Los Tajibos (y el aviso «spflip_bo_detalles_rbi no retorna información»).
 4. Ecuador: encontrar el TrxCode sin grupo de Giardini (folios 3854891 y 3852886) en Mapa de buckets.
@@ -412,7 +412,7 @@ Después del arreglo del SP devolvió el cliente completo. Julian también revis
    **se repite entre envíos de fechas distintas** (81742497: 2025-04-11 11:48:17 y 2026-11-21 11:48:17, ¡misma hora!) y los SP leen `flip_totalinfo`/`flip_folioheaderinfo` solo por id_sat → 2 filas.
    30 id repetidos: en los 30 el 1.er envío salió bien y el 2.º falló (no hubo comprobantes mezclados); **28 folios nunca se facturaron** (may/2025–nov/2026; solo 40637078 y 31959605 salieron en un reintento). Cruce por FolioNo con `flip_folioheaderinfo` (id_sat + fecha_sat ±5 s).
    Hipótesis: el id se genera a partir de la hora del día. Es del producto (API.OFIS.FLIP) → escalar a Satcom. Nunca cruzar por id_apiclient sin la fecha.
-   En HRSJ `log_tramas_flip` no tiene `request_opera` (el JSON va en `trama`); `id_externo` = FiscalFolioId, cambia en cada envío (el conciliador agrupa por él: corregir a FolioNo).
+   En HRSJ `log_tramas_flip` no tiene `request_opera` (el JSON va en `trama`); `id_externo` = FiscalFolioId, cambia en cada envío (desde el conciliador 1.3 se agrupa por FolioNo).
    Mismo día: `sc_emision_documento` en HRSJ tiene `ed_num_siguiente` (decimal) e `ed_info_adicional` (xml), no `ed_secuencial_actual` (SARA se equivocó).
 9. Generador de trama de CR y EC en flip_rx (esperaba logs del OFIS); fiscalDB en MySQL necesitaría otro conector.
 10. (Resuelto 03/12: el `LEEME.txt` viejo se quitó.)

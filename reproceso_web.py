@@ -48,6 +48,7 @@ import uuid
 from collections import OrderedDict
 from datetime import datetime
 from html.parser import HTMLParser
+import html as html_lib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import doctor_tramas as DR                               # mismas correcciones que el Doctor
@@ -65,7 +66,8 @@ try:
 except Exception:
     AV = None
 
-VERSION = "2.4"  # cambio 07/12/2026: "Factura no tiene Detalles" (SP de detalles roto en el origen) ya no propone
+VERSION = "2.7.1"  # cambio 2.7.1 (11/12): «Solo descargar» deja todos los DTO en una misma carpeta (el Doctor la lee entera). v2.7:casilla «Solo descargar los DTO XML» (busca y baja, sin corregir ni subir) y rangos al pegar números (244046..78). v2.6: casilla opcional «Borrar el IdRequerimiento» (desmarcada; sube el DTO con ese campo vacío). Antes v2.5: doble autenticación (código de Authenticator que pide el portal, se pregunta en la ventana)
+# cambio 07/12/2026: "Factura no tiene Detalles" (SP de detalles roto en el origen) ya no propone
 # corregir ni deja subir un DTO sin líneas: dice la causa y los pasos; la lista (Excel, pegados o rechazados de la web)
 # se ve en la tabla con casillas para elegir cuáles ejecutar; al cargar una lista nueva se desmarca "Subir y reprocesar"
 # cambio v2.3: lee el texto real de "Consulte el detalle" (DetalleEventoTexto) y deja en manual las fallas de
@@ -628,15 +630,48 @@ class _Formulario(HTMLParser):
     def __init__(self):
         super().__init__()
         self.ocultos = {}
+        self.campos = []                                 # nuevo v2.5: (nombre, tipo) de todos los inputs (para el 2FA)
+        self.accion = None
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
+        if tag == "form" and self.accion is None:
+            self.accion = a.get("action") or ""
+        if tag == "input" and a.get("name"):
+            self.campos.append((a["name"], (a.get("type") or "text").lower()))
         if tag == "input" and a.get("name") and (a.get("type") or "").lower() == "hidden":
             self.ocultos[a["name"]] = a.get("value") or ""
 
 
 class ErrorWeb(Exception):
     pass
+
+
+def _sin_marcas(s):
+    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", s or "")).strip()
+
+
+def emisores_de_html(html):
+    """nuevo v2.8: emisores que muestra la página de después del ingreso -> [dict(id, nombre)].
+    Lee (1) enlaces o atributos con idEmisor=N y (2) <option value="N"> de un <select> cuyo nombre/id dice «emisor»."""
+    out, vistos = [], set()
+
+    def sumar(i, nombre):
+        i = str(i).strip()
+        nombre = html_lib.unescape(_sin_marcas(nombre))
+        if not i or i == "0" or not re.fullmatch(r"\d+", i) or i in vistos:
+            return
+        vistos.add(i)
+        out.append(dict(id=i, nombre=nombre or ("Emisor " + i)))
+
+    for m in re.finditer(r"<a\b[^>]*idEmisor=(\d+)[^>]*>(.*?)</a>", html or "", re.I | re.S):
+        sumar(m.group(1), m.group(2))
+    for s in re.finditer(r"<select\b([^>]*)>(.*?)</select>", html or "", re.I | re.S):
+        if not re.search(r"emisor", s.group(1), re.I):
+            continue
+        for o in re.finditer(r"<option\b[^>]*value=[\"']?(\d+)[\"']?[^>]*>(.*?)</option>", s.group(2), re.I | re.S):
+            sumar(o.group(1), o.group(2))
+    return out
 
 
 MAX_PAGINAS = 100                                        # nuevo v1.9: tope de páginas por consulta (100 x 2000 filas)
@@ -738,10 +773,78 @@ class ClienteWeb:
         return self.pedir(p.get("metodo", "GET"), self._url(p["url"], **v), cuerpo, tipo, binario)
 
     # ---- pasos
-    def ingresar(self, usuario, clave, emisor=None, pais=None):
+    @staticmethod
+    def _pide_codigo(html):
+        """nuevo v2.5: ¿esta página es la de «ingresa el código» (2FA)? Devuelve el formulario o None."""
+        f = _Formulario()
+        f.feed(html)
+        if any(t == "password" for _, t in f.campos):
+            return None
+        for n, t in f.campos:
+            if t in ("text", "number", "tel", "") and re.search(r"code|codigo|c[oó]digo|token|otp|totp|mfa|2fa|verif|pin|auth",
+                                                               n, re.I):
+                return f, n
+        return None
+
+    def _segundo_factor(self, html, info, codigo_cb):
+        """nuevo v2.5: doble autenticación (código de Microsoft Authenticator que pide el propio portal). El código
+        se pide en el momento, se envía una vez y no se guarda; tras 3 intentos se corta."""
+        ultimo = ""
+        for intento in range(3):
+            hallado = self._pide_codigo(html)
+            if not hallado:
+                return html, info
+            if not codigo_cb:
+                raise ErrorWeb("El portal pide el código de la doble autenticación (Authenticator) y esta ejecución "
+                               "no puede pedirlo.")
+            f, campo = hallado
+            cod = re.sub(r"\s", "", codigo_cb(intento) or "")
+            if not cod:
+                raise ErrorWeb("Ingreso cancelado: no se escribió el código de la doble autenticación.")
+            ajax = re.search(r"""url:\s*["']([^"']*/ConfirmaDobleFactorQr)["']""", html)
+            if ajax:                                     # nuevo v2.5.1: mySatcom valida el código por AJAX (GET) y responde JSON
+                q = urllib.parse.urlencode({"usuarioId": f.ocultos.get("usuarioId", ""), "codigo": cod, "secret": "",
+                                            "_": int(time.time() * 1000)})
+                antes = list(self.op.addheaders)           # como el navegador: pide JSON y dice de qué pantalla viene
+                self.op.addheaders = antes + [("X-Requested-With", "XMLHttpRequest"),
+                                              ("Accept", "application/json, text/javascript, */*; q=0.01"),
+                                              ("Referer", info["final"])]
+                try:
+                    resp, info2 = self.pedir("GET", urllib.parse.urljoin(info["final"], ajax.group(1)) + "?" + q)
+                finally:
+                    self.op.addheaders = antes
+                try:
+                    j = json.loads(resp.lstrip("\ufeff \r\n\t"))
+                    if not isinstance(j, dict):
+                        raise ValueError
+                except ValueError:
+                    vista = re.sub(r"\s+", " ", re.sub(r"<script.*?</script>|<style.*?</style>", " ", resp, flags=re.S | re.I))
+                    vista = re.sub(r"<[^>]+>", " ", vista).strip()[:140]
+                    raise ErrorWeb("El portal respondió algo inesperado al validar el código (%s, %d caracteres, terminó en %s; cookies: %s): %s" % (
+                        info2["cab"].get("Content-Type", "?"), len(resp), urllib.parse.urlsplit(info2["final"]).path,
+                        ",".join(sorted(c.name for c in self.cj)) or "ninguna",
+                        vista or "vacío")) from None
+                if j.get("EstadoProceso"):
+                    return self.pedir("GET", self.base + "/")
+                ultimo = (j.get("Mensaje") or "código no aceptado")[:120]
+                continue
+            datos = dict(f.ocultos)
+            datos[campo] = cod
+            url = urllib.parse.urljoin(info["final"], f.accion) if f.accion else info["final"]
+            html, info = self.pedir("POST", url, urllib.parse.urlencode(datos).encode(),
+                                    "application/x-www-form-urlencoded")
+        if self._pide_codigo(html):
+            raise ErrorWeb("No se pudo ingresar: el código de la doble autenticación no fue aceptado (3 intentos)%s. " % (
+                           ": " + ultimo if ultimo else "") +
+                           "Espera al código nuevo de la app (cambia cada 30 s) e inténtalo otra vez.")
+        return html, info
+
+    def ingresar(self, usuario, clave, emisor=None, pais=None, codigo_cb=None):
         lg = self.r.get("login")
         if not lg:
             raise ErrorWeb("La receta no tiene el ingreso: graba el HAR desde la pantalla de login.")
+        todas = list(self.op.addheaders)                 # nuevo v2.5.4: el navegador ingresa como página normal (sin XHR)
+        self.op.addheaders = [h for h in todas if h[0].lower() != "x-requested-with"]
         html, _ = self.pedir("GET", self._url(lg["pagina"]))
         f = _Formulario()
         f.feed(html)
@@ -751,10 +854,13 @@ class ClienteWeb:
         datos[lg["campo_clave"]] = clave
         txt, info = self.pedir("POST", self._url(lg["post"]), urllib.parse.urlencode(datos).encode(),
                                "application/x-www-form-urlencoded")
+        txt, info = self._segundo_factor(txt, info, codigo_cb)
+        self.op.addheaders = todas
         if re.search(r'type=["\']password', txt, re.I) and urllib.parse.urlsplit(info["final"]).path == \
                 urllib.parse.urlsplit(self._url(lg["pagina"])).path:
             m = re.search(r'(?:validation-summary|alert|error)[^>]*>\s*(?:<[^>]+>\s*)*([^<]{4,160})', txt, re.I)
             raise ErrorWeb("No se pudo ingresar: %s" % (m.group(1).strip() if m else "usuario o clave incorrectos"))
+        self.html_inicio = txt                           # nuevo v2.8: de aquí salen los emisores del usuario
         if emisor:
             self.vars["emisor"] = emisor
         self.vars["pais"] = pais or self.r.get("pais", "")
@@ -762,6 +868,8 @@ class ClienteWeb:
             n = n if isinstance(n, dict) else {"metodo": "GET", "url": n}
             if "{pais}" in n["url"] and not self.vars["pais"]:
                 continue                                 # servidor de un solo país: no hay que elegirlo
+            if "{emisor}" in n["url"] and not self.vars.get("emisor"):
+                continue                                 # nuevo v2.8: sin emisor todavía (se está buscando la lista)
             try:
                 html, _ = self.pedir(n.get("metodo", "GET"), self._url(n["url"]))
             except ErrorWeb as ex:                       # versión que lo pide con el otro método
@@ -776,6 +884,22 @@ class ClienteWeb:
                 if m:
                     self.vars["pais_nombre"] = m.group(1) or m.group(2)
         return True
+
+    def listar_emisores(self):
+        """nuevo v2.8: emisores del usuario leídos de la web (solo GET de lectura). Tras ingresar() mira la página
+        de inicio y, si ahí no hay lista, las páginas de entrada más comunes."""
+        lista = emisores_de_html(getattr(self, "html_inicio", ""))
+        for ruta in ("/", "/Home", "/Home/Index", "/Home/Emisores"):
+            if lista:
+                break
+            try:
+                html, _ = self.pedir("GET", self._url(ruta))
+            except ErrorWeb:
+                continue
+            lista = emisores_de_html(html)
+            if lista:
+                break
+        return lista
 
     def buscar(self, numero, desde, hasta, fresco=False, completo=""):
         """Filas de la web para el número. cambio v1.9: si la receta trae la grilla completa (sin {numero}), se pide UNA
@@ -1113,7 +1237,24 @@ def fecha_web(v):
 
 
 def pedidos_de_texto(texto):
-    return [dict(numero=m) for m in re.findall(r"\b\d{3,}\b", texto or "")]
+    """cambio v2.6: acepta rangos (244046..78, 244046..244078, 001-002-000244046..78, «244046 hasta 78»); solo arma la
+    lista. Un número con prefijo (001-002-000244046) se busca como comprobante completo. Rango al revés o de más de 500:
+    ValueError con el motivo."""
+    texto = texto or ""
+    if re.search(r"\.\.|\b(?:hasta|desde)\b", texto, re.I):
+        try:
+            import reprocesador_tramas as RT
+        except ImportError:                              # sin el módulo no se expande (queda como estaba)
+            RT = None
+        if RT:
+            texto = RT.expandir_rangos(texto)
+    out, vistos = [], set()
+    for m in re.findall(r"\d+(?:-\d+)+|\b\d{3,}\b", texto):
+        if m in vistos:
+            continue
+        vistos.add(m)
+        out.append(dict(numero=numero_de_completo(m), completo=m) if "-" in m else dict(numero=m))
+    return out
 
 
 def mensaje_evento(mensaje, detalle=None):
@@ -1397,8 +1538,10 @@ def _enviar(fn, que, log=print):
         return None, False
 
 
-def procesar_pedido(cli, pedido, carpeta, desde, hasta, aplicar=False, log=print, esperar_estado=150, probar=False):
-    """Devuelve dict(numero, comprobante, id, estado_antes, error, accion, fixes, resultado, archivos)."""
+def procesar_pedido(cli, pedido, carpeta, desde, hasta, aplicar=False, log=print, esperar_estado=150, probar=False, borrar_idreq=False,
+                    solo_descargar=False):
+    """cambio v2.6: solo_descargar = busca el comprobante (autorizado o no) y guarda su DTO XML de mySatcom, sin leer
+    errores, corregir, subir ni reprocesar. Devuelve dict(numero, comprobante, id, estado_antes, error, accion, fixes, resultado, archivos)."""
     res = dict(numero=pedido["numero"], comprobante="", id="", estado_antes="", error="", accion="", fixes=[],
                resultado="", archivos=[])
     rango_ui = (desde, hasta)                            # nuevo v1.9: el rango de la ventana, por si el del ticket falla
@@ -1412,16 +1555,25 @@ def procesar_pedido(cli, pedido, carpeta, desde, hasta, aplicar=False, log=print
             pedido["numero"], f.strftime("%d/%m/%Y")))
         desde, hasta = rango_ui
         filas = _otra_vez(lambda: cli.buscar(pedido["numero"], desde, hasta, completo=pedido.get("completo", "")), log)
-    fila, motivo = elegir_fila(filas, pedido, probar)
+    fila, motivo = elegir_fila(filas, pedido, probar or solo_descargar)
     if not filas:
         motivo = explicar_ausencia(cli.ultima)           # nuevo v1.9: cuántos trajo la web y qué números
-    aplicar = aplicar and not probar                     # la prueba nunca sube ni reprocesa
+    aplicar = aplicar and not probar and not solo_descargar   # la prueba y la descarga nunca suben ni reprocesan
     if not fila:
         res["resultado"] = motivo
         res["accion"] = "omitido"
         return res
     res.update(comprobante=fila["numero"], id=fila["id"], estado_antes=fila["estado"])
     log("%s: %s (%s), id %s" % (pedido["numero"], fila["numero"], fila["estado"], fila["id"]))
+    if solo_descargar:                                   # nuevo v2.6: solo bajar el DTO XML
+        dto = _otra_vez(lambda: cli.descargar(fila["id"]), log)
+        if not cli.r.get("verificado"):
+            marcar_verificado(cli.base)
+            cli.r["verificado"] = "ahora"
+        nombre = re.sub(r"[^\w\-]", "_", fila["numero"] or pedido["numero"])      # v2.7.1: todos en la MISMA carpeta
+        res["archivos"].append(_guardar(carpeta, "DTO_%s_%s.xml" % (nombre, fila["id"]), dto))
+        res.update(accion="descargado", resultado="DTO descargado (%s): %s" % (fila["estado"], res["archivos"][0]))
+        return res
     eventos = _otra_vez(lambda: cli.eventos(fila["id"]), log)
     errores = errores_de_eventos(eventos)
     ctx = contexto_eventos(eventos)
@@ -1450,11 +1602,20 @@ def procesar_pedido(cli, pedido, carpeta, desde, hasta, aplicar=False, log=print
     if accion == "manual":
         res["resultado"] = motivo
         return res
+    if borrar_idreq and accion in ("reprocesar", "corregir"):          # nuevo v2.6: opción de borrar el IdRequerimiento
+        if not (res["archivos"] and res["archivos"][0].endswith(".xml")):
+            dto = _otra_vez(lambda: cli.descargar(fila["id"]), log)
+            res["archivos"].insert(0, _guardar(sub, "DTO_%s_original.xml" % fila["id"], dto))
+        accion = res["accion"] = "corregir"                            # se sube el DTO (con el IdRequerimiento vacío)
+        motivo = res["motivo"] = (motivo + " · " if motivo else "") + "con IdRequerimiento borrado"
     texto = None
     if accion == "corregir":
         dto = open(res["archivos"][0], encoding="utf-8").read()
         sin_sello = [f for f in fixes if f != "bolivia"]
         texto, hechas = DR.corregir_texto(dto, sin_sello)
+        if borrar_idreq:                                               # nuevo v2.6: opcional, desmarcado por defecto
+            texto = DR._vaciar(texto, "IdRequerimiento")
+            hechas = list(hechas or []) + ["IdRequerimiento borrado"]
         if "bolivia" in fixes:                          # Cuf/Cufd vacíos ahora; la hora se pone al subir
             for t in ("Cuf", "Cufd", "ClaveAcceso"):
                 texto = DR._vaciar(texto, t)
@@ -1607,6 +1768,7 @@ def gui(ejecutar=True):
         linea = Signal(str)
         fila = Signal(dict)
         fin = Signal(str)
+        pedir_codigo = Signal(int)                       # nuevo v2.5: el hilo pide el código del 2FA a la ventana
 
     def boton(texto, tipo="secundario", fn=None):
         b = QPushButton(texto, objectName=tipo)
@@ -1622,6 +1784,8 @@ def gui(ejecutar=True):
             self.setMinimumSize(960, 640)
             self.pedidos, self.resultados, self.hilo = [], [], None
             self.p = Puente()
+            self.p.pedir_codigo.connect(self._dialogo_codigo)
+            self._cod_ev, self._cod_val = threading.Event(), ""
             self.p.linea.connect(self.escribir)
             self.p.fila.connect(self.agregar_fila)
             self.p.fin.connect(self.terminar)
@@ -1680,6 +1844,14 @@ def gui(ejecutar=True):
             fila.addWidget(self.k_probar)
             self.k_aplicar = QCheckBox("Subir y reprocesar (no es ensayo)")
             fila.addWidget(self.k_aplicar)
+            self.k_bajar = QCheckBox("Solo descargar los DTO XML")          # nuevo v2.6
+            self.k_bajar.setToolTip("Busca cada comprobante (autorizado o no) y guarda su DTO XML de mySatcom en la carpeta "
+                                    "del lote. No lee errores, no corrige, no sube ni reprocesa.")
+            fila.addWidget(self.k_bajar)
+            self.k_idreq = QCheckBox("Borrar el IdRequerimiento")           # nuevo v2.6, opcional
+            self.k_idreq.setToolTip("Opcional. Al subir el DTO corregido lo manda con el IdRequerimiento vacío "
+                                    "(mySatcom lo trata como requerimiento nuevo). Desmarcado: se conserva.")
+            fila.addWidget(self.k_idreq)
             self.b_ir = boton("Ejecutar", "primario", self.ejecutar)
             fila.addWidget(self.b_ir)
             col.addLayout(fila)
@@ -1755,9 +1927,13 @@ def gui(ejecutar=True):
                 self.cargar_pedidos(leer_ticket(ruta), "%%d factura(s) de %s" % os.path.basename(ruta))
 
         def pegar(self):
-            t, ok = QInputDialog.getMultiLineText(self, "Números", "Un número de factura por línea:")
+            t, ok = QInputDialog.getMultiLineText(self, "Números", "Un número por línea o separados por coma. También rango: 244046..78")
             if ok:
-                self.cargar_pedidos(pedidos_de_texto(t), "%d número(s) pegados")
+                try:
+                    peds = pedidos_de_texto(t)
+                except ValueError as ex:                 # rango al revés o demasiado grande
+                    return QMessageBox.warning(self, "Rango", str(ex))
+                self.cargar_pedidos(peds, "%d número(s) pegados")
 
         def cargar_pedidos(self, pedidos, etiqueta):
             """nuevo v2.4: la lista nueva se ve en la tabla, cada fila con su casilla (marcadas todas). Una lista nueva
@@ -1789,7 +1965,7 @@ def gui(ejecutar=True):
             def trabajo():
                 try:
                     cli = ClienteWeb(receta)
-                    cli.ingresar(usr, pwd, emi, pais)
+                    cli.ingresar(usr, pwd, emi, pais, codigo_cb=self.codigo_2fa)
                     filas = cli.todas(desde, hasta)
                     peds = pedidos_de_web(filas)
                     self._encontrados = peds                 # cambio v2.4: se cargan en la tabla al terminar
@@ -1805,6 +1981,22 @@ def gui(ejecutar=True):
 
         def escribir(self, s):
             self.log.appendPlainText(s)
+
+        def _dialogo_codigo(self, intento):             # nuevo v2.5: corre en el hilo de la ventana
+            txt = "El portal pide el código de la doble autenticación.\nAbre Microsoft Authenticator y escribe el " \
+                  "código de 6 dígitos (no se guarda)."
+            if intento:
+                txt = "Ese código no sirvió. Espera el siguiente de la app y escríbelo de nuevo."
+            v, ok = QInputDialog.getText(self, "Doble autenticación", txt)
+            self._cod_val = v.strip() if ok else ""
+            self._cod_ev.set()
+
+        def codigo_2fa(self, intento=0):                # nuevo v2.5: lo llama el hilo de trabajo y espera la respuesta
+            self._cod_ev.clear()
+            self.p.pedir_codigo.emit(intento)
+            self._cod_ev.wait(300)
+            v, self._cod_val = self._cod_val, ""
+            return v
 
         def agregar_fila(self, r):
             i = r.get("_fila")                           # cambio v2.4: el resultado va en la fila de su pedido
@@ -1849,7 +2041,9 @@ def gui(ejecutar=True):
             if not elegidos:
                 return QMessageBox.warning(self, "Pedidos", "No hay ninguna fila marcada en la tabla.")
             probar = self.k_probar.isChecked()
-            aplicar = self.k_aplicar.isChecked() and not probar
+            borrar_idreq = self.k_idreq.isChecked()
+            solo_descargar = self.k_bajar.isChecked()
+            aplicar = self.k_aplicar.isChecked() and not probar and not solo_descargar
             falta = faltan(receta, aplicar)
             if falta:
                 return QMessageBox.warning(self, "Receta incompleta", "A la receta le falta: %s.\n\n%s" % (
@@ -1889,7 +2083,7 @@ def gui(ejecutar=True):
                 try:
                     cli = ClienteWeb(receta)
                     self.p.linea.emit("Ingresando a %s…" % base)
-                    cli.ingresar(usr, pwd, emi, pais)
+                    cli.ingresar(usr, pwd, emi, pais, codigo_cb=self.codigo_2fa)
                     if recordar:                         # solo después de un ingreso correcto
                         ok = guardar_acceso(base, usr, pwd, emi, pais)
                         self.p.linea.emit("Acceso guardado (cifrado) para %s." % base if ok else
@@ -1897,7 +2091,8 @@ def gui(ejecutar=True):
                     for i, ped in elegidos:
                         try:
                             r = procesar_pedido(cli, ped, self.carpeta, desde, hasta, aplicar, self.p.linea.emit,
-                                                probar=probar)
+                                                probar=probar, borrar_idreq=borrar_idreq,
+                                                solo_descargar=solo_descargar)
                         except Exception as ex:
                             r = dict(numero=ped["numero"], comprobante="", id="", estado_antes="", error="",
                                      accion="error", fixes=[], resultado=str(ex)[:200], archivos=[])
@@ -1920,8 +2115,11 @@ def gui(ejecutar=True):
                 self.escribir("ERROR: " + error)
                 return
             texto = informe(self.resultados)
-            _guardar(self.carpeta, "resumen.txt", texto)
+            _guardar(self.carpeta, "_resumen_descarga.txt" if self.k_bajar.isChecked() else "resumen.txt", texto)
             self.escribir("\n" + texto)
+            if self.k_bajar.isChecked():
+                self.escribir("DTO descargados: %d de %d. Botón «Abrir carpeta del lote»." % (
+                    sum(1 for r in self.resultados if r["accion"] == "descargado"), len(self.resultados)))
             if SS and SS.incidente_actual():
                 SS.anotar_evidencia("Reproceso web", "Reproceso web mySatcom",
                                     frase_cierre(self.resultados, self.k_aplicar.isChecked()), texto,
@@ -1962,6 +2160,8 @@ def main(argv=None):
     ap.add_argument("--dias", type=int, default=60)
     ap.add_argument("--aplicar", action="store_true", help="sube y reprocesa (sin esto es ensayo)")
     ap.add_argument("--probar", action="store_true", help="solo lectura con facturas ya autorizadas (prueba la receta)")
+    ap.add_argument("--solo-descargar", action="store_true", help="solo baja el DTO XML de cada comprobante (no corrige ni sube)")
+    ap.add_argument("--borrar-idreq", action="store_true", help="opcional: sube el DTO con el IdRequerimiento vacío")
     ap.add_argument("--salida", default="")
     ap.add_argument("--sin-animacion", action="store_true")
     a = ap.parse_args(argv)
@@ -1992,7 +2192,8 @@ def main(argv=None):
         g = leer_acceso(base)
         usr = a.usuario or g.get("usuario") or input("Usuario: ")
         pwd = g.get("clave") if g.get("clave") and usr == g.get("usuario") else getpass.getpass("Clave: ")
-        cli.ingresar(usr, pwd, a.emisor or g.get("emisor") or None, a.pais or g.get("pais") or pais_servidor(base) or None)
+        cli.ingresar(usr, pwd, a.emisor or g.get("emisor") or None, a.pais or g.get("pais") or pais_servidor(base) or None,
+                    codigo_cb=lambda i: input("Código de Authenticator: "))
         if a.aplicar:
             ok, motivo = misma_version(base)
             if not ok:
@@ -2008,7 +2209,8 @@ def main(argv=None):
         res = []
         for p in pedidos:
             try:
-                res.append(procesar_pedido(cli, p, salida, desde, hasta, a.aplicar, probar=a.probar))
+                res.append(procesar_pedido(cli, p, salida, desde, hasta, a.aplicar, probar=a.probar,
+                                          borrar_idreq=a.borrar_idreq, solo_descargar=a.solo_descargar))
             except Exception as ex:
                 res.append(dict(numero=p["numero"], comprobante="", accion="error", fixes=[], resultado=str(ex)[:200],
                                 error="", archivos=[]))

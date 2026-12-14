@@ -55,5 +55,23 @@
         "FechaFin": "2027-03-13T00:00:00"
       }
     }
+  },
+  "BIH": {
+    "CodigoEmisor": "47",
+    "RazonSocialEmisor": "Pais=Colombia;Nemonico=FOUR;Id=1;Identificacion=9007982693;HOTELES CHARLESTON BOGOTA SAS",
+    "Establecimiento": "001",
+    "RucEmisor": "9007982693",
+    "DocAmts": true,
+    "Resoluciones": {
+      "FACTURA": {
+        "Resolucion": "18764103502310",
+        "FechaResolucion": "2025-12-22T00:00:00",
+        "Prefijo": "CMF",
+        "SecuenciaInicio": "12001.0",
+        "SecuenciaFin": "25000.0",
+        "FechaInicio": "2025-12-22T00:00:00",
+        "FechaFin": "2027-12-22T00:00:00"
+      }
+    }
   }
 }

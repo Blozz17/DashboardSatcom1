@@ -26,11 +26,12 @@ import time
 import os
 import re
 import sys
+import threading
 from collections import OrderedDict
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-VERSION = "1.3"  # cambio 1.3 (09/12/2026, tickets Zoho): mide los segundos de cada SP y avisa si tarda (timeout = «Sin datos de resumen»); sin detalles apunta al Mapa de buckets. Antes: cambio 1.2 (03/12/2026): busca por folio/BillNo, folio en cero e id_apiclient repetido (HRSJ). Antes 1.1: búsqueda flexible, IVA por línea, conteo de líneas (HRSJ)
+VERSION = "1.4"  # cambio 1.4 (09/12/2026): botón «Reportería…» (diagnostica y repuebla la tabla resumen de los reportes). Antes 1.3 (09/12/2026, tickets Zoho): mide los segundos de cada SP y avisa si tarda (timeout = «Sin datos de resumen»); sin detalles apunta al Mapa de buckets. Antes: cambio 1.2 (03/12/2026): busca por folio/BillNo, folio en cero e id_apiclient repetido (HRSJ). Antes 1.1: búsqueda flexible, IVA por línea, conteo de líneas (HRSJ)
 
 BASE_SP = "sat_logging"
 SEGUNDOS_LENTO = 5   # nuevo 1.3: un SP que tarda más de esto es sospechoso de timeout
@@ -554,19 +555,174 @@ try:
     import satcom_theme as ST
 except ImportError:
     ST = None
+try:
+    import avisos_ui as AV           # nuevo 1.4
+except ImportError:
+    AV = None
 
 QSS = """
 #tarjeta { background: @surface; border: 1px solid @line; border-radius: 16px; }
 QPlainTextEdit { background: @surface; border: 1px solid @line; border-radius: 10px; padding: 6px; font-family: @f_mono;
                  font-size: 12px; color: @ink; }
-QLineEdit, QComboBox { background: @surface2; border: 1px solid @line; border-radius: 6px; padding: 6px 10px; min-height: 18px; }
+QLineEdit, QComboBox, QDateEdit { background: @surface2; color: @ink; border: 1px solid @line; border-radius: 6px; padding: 6px 10px; min-height: 18px; }
 """
 
 
+# --------------------------------------------------------------------------
+# nuevo 1.4: reportería (tabla resumen de los reportes). Reglas tomadas de spco_sop_mon_poblar_info_reportes_2025
+# --------------------------------------------------------------------------
+BASE_COMPROBANTE = "sat_comprobante"
+SP_REPOBLAR = "spct_reproceso_resumen_by_pais"      # se puede cambiar en la ventana
+DIAS_MAX_REPOBLAR = 31
+PALABRA_REPOBLAR = "REPOBLAR"
+# código de país -> (país, tabla resumen que llena el SP)
+RESUMEN_PAIS = OrderedDict([
+    (506, ("Costa Rica", "com_aux_resumen_CR")),
+    (57, ("Colombia", "com_aux_resumen_CO")),
+    (593, ("Ecuador", "com_aux_reportes_SRI")),
+    (507, ("Panamá", "com_aux_reportes_PA")),
+    (504, ("Honduras", "com_aux_reportes_HN")),
+])
+_ESTADOS_NOMBRE = {10: "rechazado", 15: "rechazado", 2: "en proceso", 20: "en proceso", 52: "en proceso",
+                   50: "error", 17: "error", 16: "error"}
+
+
+def nombre_estado(codigo):
+    return _ESTADOS_NOMBRE.get(codigo, "no autorizado")
+
+
+def rango_reporteria(desde, hasta):
+    """(desde, hasta) como date. Acepta date o 'aaaa-mm-dd'."""
+    def f(v):
+        return v if isinstance(v, datetime.date) else datetime.datetime.strptime(str(v).strip(), "%Y-%m-%d").date()
+    d, h = f(desde), f(hasta)
+    if h < d:
+        raise ValueError("La fecha final es anterior a la inicial.")
+    if (h - d).days >= DIAS_MAX_REPOBLAR:
+        raise ValueError("El rango es muy grande: máximo %d días por vez." % DIAS_MAX_REPOBLAR)
+    return d, h
+
+
+def _filtro_estado(pais):
+    if pais == 504:
+        return "a.co_estatus NOT IN (14)"
+    return "a.co_estatus IN (SELECT codigo FROM sat_catalogo.dbo.sc_vista_estados_autorizados)"
+
+
+def sql_diagnostico(pais):
+    """Por día de ingreso (co_fecha_in): documentos que el SP poblaría y cuántos faltan. Parámetros: desde, hasta+1."""
+    tabla = RESUMEN_PAIS[pais][1]
+    join = "LEFT JOIN %s b WITH (NOLOCK) ON b.Id = a.co_id_comprobante\n" % tabla
+    falta = "b.Id IS NULL"
+    if pais == 57:                    # Colombia: también cuenta como pendiente si no tiene impuestos
+        join += ("LEFT JOIN com_informacion_impuestos c WITH (NOLOCK) "
+                 "ON c.im_id_comprobante = a.co_id_comprobante\n")
+        falta += " OR c.im_id_comprobante IS NULL"
+    return ("SELECT CAST(a.co_fecha_in AS date) AS fecha, COUNT(DISTINCT a.co_id_comprobante) AS docs,\n"
+            "       COUNT(DISTINCT CASE WHEN %s THEN a.co_id_comprobante END) AS faltan\n"
+            "FROM com_log_comprobante_xml a WITH (NOLOCK)\n%s"
+            "WHERE a.co_pais = %d AND a.co_fecha_in >= ? AND a.co_fecha_in < ?\n"
+            "  AND %s\n"
+            "GROUP BY CAST(a.co_fecha_in AS date) ORDER BY 1" % (falta, join, pais, _filtro_estado(pais)))
+
+
+def sql_excluidos(pais):
+    """Los que el reporte puede listar sin montos porque el SP no los puebla."""
+    return ("SELECT a.co_estatus, COUNT(DISTINCT a.co_id_comprobante)\n"
+            "FROM com_log_comprobante_xml a WITH (NOLOCK)\n"
+            "WHERE a.co_pais = %d AND a.co_fecha_in >= ? AND a.co_fecha_in < ?\n"
+            "  AND NOT (%s)\n"
+            "GROUP BY a.co_estatus ORDER BY 1" % (pais, _filtro_estado(pais)))
+
+
+def sql_repoblar(sp=SP_REPOBLAR):
+    """@borrar = 0 siempre: solo llena lo que falta."""
+    return ("EXEC %s.dbo.[%s] @pais = ?, @borrar = 0, @fechaFin = ?, @fechaInicio = ?;"
+            % (BASE_COMPROBANTE, _limpio(sp)))
+
+
+def script_ssms_reporteria(pais, desde, hasta, sp=SP_REPOBLAR):
+    """Para pegar en SSMS cuando la herramienta no llega a la BD. ASCII; el EXEC va comentado."""
+    d, h = rango_reporteria(desde, hasta)
+    d1, h1 = d.strftime("%Y%m%d"), (h + datetime.timedelta(days=1)).strftime("%Y%m%d")
+
+    def poner(sql):
+        return sql.replace("?", "'%s'" % d1, 1).replace("?", "'%s'" % h1, 1)
+    ejecutar = (sql_repoblar(sp).replace("?", str(pais), 1).replace("?", "'%s'" % h.strftime("%Y%m%d"), 1)
+                .replace("?", "'%s'" % d.strftime("%Y%m%d"), 1))
+    return ("USE %s;\n\n-- 1. Dias con documentos y cuantos faltan en el resumen\n%s;\n\n"
+            "-- 2. No autorizados (salen sin montos)\n%s;\n\n"
+            "-- 3. Repoblar (quitar los guiones solo si el paso 1 muestra faltantes)\n-- %s\n"
+            % (BASE_COMPROBANTE, poner(sql_diagnostico(pais)), poner(sql_excluidos(pais)), ejecutar))
+
+
+def diagnosticar_reporteria(c, pais, desde, hasta, consultar=None):
+    """Solo lectura."""
+    consultar = consultar or (lambda sql, p=(): _consultar(c, BASE_COMPROBANTE, sql, p))
+    d, h = rango_reporteria(desde, hasta)
+    tabla = RESUMEN_PAIS[pais][1]
+    _, filas = consultar("SELECT OBJECT_ID(?)", ("dbo." + tabla,))
+    if not filas or filas[0][0] is None:
+        raise ValueError("Esta base no tiene la tabla %s: este servidor no puebla reportería de %s así."
+                         % (tabla, RESUMEN_PAIS[pais][0]))
+    params = (d, h + datetime.timedelta(days=1))
+    _, dias = consultar(sql_diagnostico(pais), params)
+    _, excl = consultar(sql_excluidos(pais), params)
+    dias = [(str(f[0])[:10], int(f[1]), int(f[2])) for f in dias]
+    excl = [(int(f[0]), int(f[1])) for f in excl if f[0] is not None]
+    return {"pais": pais, "desde": d, "hasta": h, "tabla": tabla, "dias": dias, "excluidos": excl,
+            "docs": sum(x[1] for x in dias), "faltan": sum(x[2] for x in dias)}
+
+
+def texto_reporteria(r):
+    out = ["%s · %s a %s · tabla %s" % (RESUMEN_PAIS[r["pais"]][0], r["desde"], r["hasta"], r["tabla"]), "",
+           "Día de ingreso | documentos | faltan en el resumen"]
+    out += ["%s | %d | %d" % x for x in r["dias"]] or ["(sin documentos para poblar en el rango)"]
+    if r["excluidos"]:
+        out += ["", "Salen en el reporte SIN montos porque no están autorizados (repoblar no los llena):"]
+        out += ["  estado %d (%s): %d" % (e, nombre_estado(e), n) for e, n in r["excluidos"]]
+    return "\n".join(out)
+
+
+def repoblar_reporteria(c, pais, desde, hasta, confirmacion, sp=SP_REPOBLAR, conectar=None):
+    """ESCRIBE en la BD. Exige la palabra de confirmación y respeta el candado de solo lectura.
+    Devuelve True si el SP corrió, False si avisó que ya hay otra ejecución."""
+    if confirmacion != PALABRA_REPOBLAR:
+        raise ValueError("Falta la confirmación: escribe %s." % PALABRA_REPOBLAR)
+    if pais not in RESUMEN_PAIS:
+        raise ValueError("País sin tabla de resumen conocida.")
+    d, h = rango_reporteria(desde, hasta)
+    import satcom_sesion as SES
+    SES.exigir_escritura("repoblar la reportería")
+    if conectar is None:
+        import reprocesador_tramas as RP
+        conectar = RP.conectar_sql
+    cn = conectar(c, BASE_COMPROBANTE)
+    try:
+        try:
+            cn.timeout = 0            # un rango de varios días tarda más que una consulta normal
+        except Exception:
+            pass
+        cur = cn.cursor()
+        cur.execute(sql_repoblar(sp), (pais, h, d))
+        corrio = True
+        while True:                   # hay que leer todos los resultados para que el SP termine y avise errores
+            if cur.description:
+                if "Procedimiento" in [x[0] for x in cur.description]:
+                    corrio = False
+                cur.fetchall()
+            if not cur.nextset():
+                break
+        return corrio
+    finally:
+        cn.close()
+
+
 def gui(ejecutar=True, valor=None):
-    from PySide6.QtCore import Qt
+    from PySide6.QtCore import QDate, Qt, QTimer
     from PySide6.QtGui import QColor, QFont
-    from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox, QDialog, QFileDialog, QFrame,
+    from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox, QDateEdit, QDialog, QFileDialog, QFrame,
+                                   QInputDialog,
                                    QHBoxLayout, QLabel, QLineEdit, QMainWindow, QPlainTextEdit, QPushButton, QSplitter,
                                    QTabWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
     T = ST.TEMA if ST else {"ok": "#B8E600", "warn": "#F5B53D", "bad": "#F2555A", "muted": "#9BA8BE"}
@@ -619,6 +775,160 @@ def gui(ejecutar=True, valor=None):
             QApplication.clipboard().setText(sub)
             self.setWindowTitle(self.windowTitle() + "  ·  guardados en " + sub)
 
+    class Reporteria(QDialog):          # nuevo 1.4
+        def __init__(self, padre):
+            super().__init__(padre)
+            self.setWindowTitle("Reportería · tabla resumen")
+            self.resize(900, 600)
+            self.v_padre, self.r, self.hilo, self.res = padre, None, None, None
+            v = QVBoxLayout(self)
+            l = QLabel("¿El reporte sale sin montos? Primero diagnostica (solo lectura). Repoblar llena únicamente lo "
+                       "que falta (@borrar = 0). El rango es por día de ingreso, no por fecha de emisión.",
+                       objectName="suave")
+            l.setWordWrap(True)
+            v.addWidget(l)
+            ayer = QDate.currentDate().addDays(-1)
+            f = QHBoxLayout()
+            self.c_pais = QComboBox()
+            for cod, (nom, _) in RESUMEN_PAIS.items():
+                self.c_pais.addItem("%s (%d)" % (nom, cod), cod)
+            self.c_pais.currentIndexChanged.connect(lambda _: self.invalidar())
+            f.addWidget(self.c_pais)
+            self.fechas = []
+            for texto in ("Desde", "Hasta"):
+                f.addWidget(QLabel(texto, objectName="suave"))
+                e = QDateEdit(ayer)
+                e.setCalendarPopup(True)
+                e.setDisplayFormat("dd/MM/yyyy")
+                e.dateChanged.connect(lambda _: self.invalidar())
+                self.fechas.append(e)
+                f.addWidget(e)
+            f.addStretch(1)
+            v.addLayout(f)
+            f = QHBoxLayout()
+            f.addWidget(QLabel("SP", objectName="suave"))
+            self.e_sp = QLineEdit(SP_REPOBLAR)
+            f.addWidget(self.e_sp, 1)
+            v.addLayout(f)
+            self.l_aviso = QLabel("")
+            self.l_aviso.setWordWrap(True)
+            self.l_aviso.setVisible(False)
+            v.addWidget(self.l_aviso)
+            self.salida = QPlainTextEdit()
+            self.salida.setReadOnly(True)
+            v.addWidget(self.salida, 1)
+            f = QHBoxLayout()
+            self.b_diag = boton("Diagnosticar", "primario", self.diagnosticar)
+            self.b_pob = boton("Repoblar...", "secundario", self.repoblar)
+            self.b_pob.setEnabled(False)
+            f.addWidget(self.b_diag)
+            f.addWidget(self.b_pob)
+            f.addWidget(boton("Copiar SQL para SSMS", "plano", self.copiar_sql))
+            f.addStretch(1)
+            self.b_cerrar = boton("Cerrar", "plano", self.reject)
+            f.addWidget(self.b_cerrar)
+            v.addLayout(f)
+            self.reloj = QTimer(self)
+            self.reloj.timeout.connect(self.revisar_hilo)
+
+        def reject(self):
+            if self.hilo is None:                 # no se cierra con el SP corriendo
+                super().reject()
+
+        def datos(self):
+            return (self.c_pais.currentData(), self.fechas[0].date().toPython(), self.fechas[1].date().toPython())
+
+        def avisar(self, texto, tono):
+            if AV:
+                AV.aplicar(self.l_aviso, texto, tono)
+            else:
+                self.l_aviso.setText(texto)
+                self.l_aviso.setVisible(bool(texto))
+
+        def invalidar(self):
+            self.r = None
+            self.b_pob.setEnabled(False)
+            self.avisar("", "")
+
+        def copiar_sql(self):
+            try:
+                QApplication.clipboard().setText(script_ssms_reporteria(*self.datos(), sp=self.e_sp.text()))
+                self.avisar("SQL copiado. El EXEC va comentado.", "ok")
+            except ValueError as ex:
+                self.avisar(str(ex), "warn")
+
+        def diagnosticar(self):
+            self.invalidar()
+            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+            try:
+                if self.v_padre.c is None:
+                    self.v_padre.c = conexion()
+                self.r = diagnosticar_reporteria(self.v_padre.c, *self.datos())
+                self.salida.setPlainText(texto_reporteria(self.r))
+                if self.r["faltan"]:
+                    self.avisar("Faltan %d de %d documentos en el resumen." % (self.r["faltan"], self.r["docs"]), "warn")
+                    self.b_pob.setEnabled(True)
+                else:
+                    self.avisar("No falta nada por poblar (%d documentos). Si el reporte sale sin montos, mira los no "
+                                "autorizados de abajo." % self.r["docs"], "ok")
+            except Exception as ex:
+                self.avisar("No pude diagnosticar: %s" % ex, "bad")
+            finally:
+                QApplication.restoreOverrideCursor()
+
+        def repoblar(self):
+            if not self.r:
+                return
+            nom = RESUMEN_PAIS[self.r["pais"]][0]
+            palabra, ok = QInputDialog.getText(
+                self, "Repoblar reportería",
+                "Se va a ESCRIBIR en la base de %s.\n%s, %s a %s: faltan %d documentos.\n\nEscribe %s para seguir:"
+                % (self.v_padre.c.get("servidor", "?"), nom, self.r["desde"], self.r["hasta"], self.r["faltan"],
+                   PALABRA_REPOBLAR))
+            if not ok:
+                return
+            args = (self.v_padre.c, self.r["pais"], self.r["desde"], self.r["hasta"], palabra.strip(), self.e_sp.text())
+            self.res = {}
+
+            def trabajo():
+                try:
+                    self.res["corrio"] = repoblar_reporteria(*args)
+                except Exception as ex:
+                    self.res["error"] = ex
+            self.hilo = threading.Thread(target=trabajo, daemon=True)
+            for w in (self.b_diag, self.b_pob, self.b_cerrar, self.c_pais, self.e_sp, *self.fechas):
+                w.setEnabled(False)
+            self.avisar("Repoblando... puede tardar varios minutos. No cierres la ventana.", "warn")
+            self.hilo.start()
+            self.reloj.start(500)
+
+        def revisar_hilo(self):
+            if self.hilo.is_alive():
+                return
+            self.reloj.stop()
+            self.hilo = None
+            for w in (self.b_diag, self.b_cerrar, self.c_pais, self.e_sp, *self.fechas):
+                w.setEnabled(True)
+            if "error" in self.res:
+                self.invalidar()
+                self.avisar("No se repobló: %s" % self.res["error"], "bad")
+                return
+            if not self.res["corrio"]:
+                self.invalidar()
+                self.avisar("Ya hay otra ejecución de ese SP en curso. Espera y vuelve a diagnosticar.", "warn")
+                return
+            antes = self.r["faltan"]
+            self.diagnosticar()                   # verificación: volver a contar
+            if self.r is None:
+                return
+            quedan = self.r["faltan"]
+            if quedan:
+                self.avisar("El SP terminó pero aún faltan %d (antes %d). Revisa el SP: puede estar cancelado por el "
+                            "job del servidor o por el control de emergencia." % (quedan, antes),
+                            "bad" if quedan == antes else "warn")
+            else:
+                self.avisar("Listo: se poblaron los %d que faltaban. Genera el reporte de nuevo." % antes, "ok")
+
     class Ventana(QMainWindow):
         def __init__(self):
             super().__init__()
@@ -651,6 +961,7 @@ def gui(ejecutar=True, valor=None):
             fila.addWidget(boton("JSON del caso", "secundario", self.ver_json))
             fila.addWidget(boton("Arreglo guiado...", "secundario", self.arreglo))
             fila.addWidget(boton("Copiar informe", "plano", self.copiar))
+            fila.addWidget(boton("Reportería...", "secundario", self.reporteria))   # nuevo 1.4
             fila.addStretch(1)
             col.addLayout(fila)
             self.l_peso = QLabel("", objectName="suave")
@@ -801,6 +1112,9 @@ def gui(ejecutar=True, valor=None):
                 self.l_estado.setText(str(ex))
                 return
             Scripts(self, p["sp"], s).exec()
+
+        def reporteria(self):
+            Reporteria(self).exec()
 
         def copiar(self):
             if self.rep:

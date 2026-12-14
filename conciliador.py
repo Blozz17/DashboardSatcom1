@@ -40,7 +40,7 @@ from datetime import datetime, timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-VERSION = "1.2"                                        # cambio: abre aunque lo lancen desde otra carpeta
+VERSION = "1.3"                                        # cambio: agrupa los intentos por FolioNo (no por id_externo)
 # cambio v1.1: consecutivos por pais (EC est-punto-secuencial, CR 20 digitos) y por tipo de documento
 
 PATRON_ERROR = re.compile(r"ERR|FALL|FAIL|RECHAZ|DEVUEL|NO\s*AUTORIZ|INVALID|EXCEP|DENEG|ANULAD|TIMEOUT", re.I)   # = Reprocesador (cambio: FAIL, el FAILURE del OFIS)
@@ -123,6 +123,17 @@ def cabecera_trama(trama, tope=6000):                    # nuevo v1.1: sin desco
         m = re.search(r'"%s"\s*:\s*"([^"]*)"' % campo, texto)
         if m:
             out[k] = m.group(1)
+    m = re.search(r'"FolioNo"\s*:\s*"?([^",}\s]*)', texto)        # nuevo v1.3: FolioNo (llave del folio)
+    if not m:                                                      # nuevo v1.3: si viene tarde en el JSON, se lee entero
+        for datos in (raw[4:], raw):
+            try:
+                m = re.search(r'"FolioNo"\s*:\s*"?([^",}\s]*)',
+                              zlib.decompressobj(16 + zlib.MAX_WBITS).decompress(datos).decode("utf-8", "replace"))
+                break
+            except zlib.error:
+                continue
+    if m and m.group(1).strip() not in ("", "0", "null"):
+        out["folio"] = m.group(1).strip()
     if out.get("tipo") and not tipo_doc(out["tipo"]):      # Opera Cloud: FolioType "1" y el tipo en QueueName
         m = re.search(r'"QueueName"\s*:\s*"([^"]*)"', texto)
         if m and tipo_doc(m.group(1)):
@@ -210,16 +221,36 @@ def _motivo(f):                                         # nuevo: estado + detall
     return (e + (" · " + d if d and d != e else ""))[:140]
 
 
+def llave_folio(f):                                      # nuevo v1.3
+    """Llave del folio para agrupar intentos: hotel|FolioNo|tipo de documento.
+    id_externo (FiscalFolioId) cambia en cada envio de Opera (HRSJ 03/12): con FolioNo los reenvios quedan juntos.
+    El tipo va en la llave porque la factura y la NC del mismo folio son documentos distintos.
+    Sin FolioNo (trama ilegible o filas viejas) se usa id_externo, como antes."""
+    folio = str(f.get("folio") or "").strip()
+    if folio:
+        return "%s|%s|%s" % (str(f.get("hotel") or "").strip().upper(), folio, f.get("doc") or tipo_doc(f.get("tipo")))
+    return str(f.get("id_externo") or "")
+
+
+def _folio_de(intentos):                                 # nuevo v1.3: como se muestra el folio
+    for x in reversed(intentos):
+        if str(x.get("folio") or "").strip():
+            return str(x["folio"]).strip()
+    return str(intentos[-1].get("id_externo") or intentos[-1].get("id") or "") if intentos else ""
+
+
 def conciliar(filas, secuenciales=(), bills_opera=(), horas_pendiente=2, max_huecos=200, ahora=None):
-    """filas: dict(id, id_externo, numero_comprobante, fecha_in, estado, id_req, bill).
+    """filas: dict(id, id_externo, numero_comprobante, fecha_in, estado, id_req, bill[, folio, hotel, tipo]).
+    Los intentos se agrupan por llave_folio (FolioNo); cada hallazgo trae 'folio' (FolioNo, para mostrar) e
+    'id_externo' (el del ultimo intento, para buscar en la BD).
     secuenciales: dict(llave, valor (siguiente), Prefijo, SecuenciaInicio, SecuenciaFin, ...).
     Devuelve dict(hallazgos=[...], plan=[(bill, numero, id_req)], resumen=Counter)."""
     ahora = ahora or datetime.now()
     H = []
 
-    def h(tipo, serie="", numero="", id_externo="", detalle=""):
+    def h(tipo, serie="", numero="", id_externo="", detalle="", folio=""):
         H.append(dict(tipo=tipo, nivel=NIVEL[tipo], serie=serie, numero=str(numero), id_externo=str(id_externo or ""),
-                      detalle=detalle))
+                      detalle=detalle, folio=str(folio or id_externo or "")))     # nuevo v1.3: folio = FolioNo
     por_folio = defaultdict(list)
     por_numero = defaultdict(set)
     series = defaultdict(set)
@@ -228,41 +259,46 @@ def conciliar(filas, secuenciales=(), bills_opera=(), horas_pendiente=2, max_hue
         f["clase"] = clase_estado(f.get("estado"))
         f["serie"], f["n"] = numero_partes(f.get("numero_comprobante"))
         f["doc"] = tipo_doc(f.get("tipo"))               # nuevo v1.1: factura y NC llevan secuencias distintas
-        por_folio[str(f.get("id_externo") or f.get("id") or "")].append(f)
+        f["llave"] = llave_folio(f)                      # cambio v1.3: por FolioNo, no por id_externo
+        por_folio[f["llave"] or str(f.get("id") or "")].append(f)
         if f["n"] is not None:
-            por_numero[(f["serie"], f["doc"], f["n"])].add(str(f.get("id_externo") or ""))
+            por_numero[(f["serie"], f["doc"], f["n"])].add(f["llave"])
             series[(f["serie"], f["doc"])].add(f["n"])
     # número repetido entre folios distintos (del mismo tipo de documento)
     for (serie, doc, n), folios in sorted(por_numero.items()):
         folios.discard("")
         if len(folios) > 1:
-            h("NUMERO REPETIDO", _et(serie, doc), _numero(serie, n), ", ".join(sorted(folios)),
-              "%d folios con el mismo número" % len(folios))
+            exts = sorted({str(x.get("id_externo") or "") for k in folios for x in por_folio[k]} - {""})
+            h("NUMERO REPETIDO", _et(serie, doc), _numero(serie, n), ", ".join(exts),
+              "%d folios con el mismo número" % len(folios),
+              ", ".join(sorted({_folio_de(por_folio[k]) for k in folios})))
     plan = []
-    for folio, intentos in por_folio.items():
+    for llave, intentos in por_folio.items():
         intentos.sort(key=lambda x: str(x.get("fecha_in") or ""))
+        folio = _folio_de(intentos)                      # cambio v1.3: lo que se muestra (FolioNo)
+        ext = str(intentos[-1].get("id_externo") or "") or ("" if intentos[-1].get("folio") else llave)   # cambio v1.3: id_externo del ultimo intento (para la BD)
         buenos = {(x["serie"], x["n"]) for x in intentos if x["clase"] == "ok" and x["n"] is not None}
         if len(buenos) > 1:
-            h("FOLIO DOBLE", "", ", ".join(_numero(*b) for b in sorted(buenos)), folio,
+            h("FOLIO DOBLE", "", ", ".join(_numero(*b) for b in sorted(buenos)), ext,
               ("el folio quedó procesado con %d números: revisar si hay factura duplicada. Si el segundo envío salió de un "
                "reenvío de folio fiscal desde Opera (Resend Fiscal Folio), la primera ya es válida: anular la repetida con "
-               "nota de crédito y restringir ese permiso en Opera Cloud." % len(buenos)))     # cambio 1.2 (tickets Zoho 09/12/2026)
+               "nota de crédito y restringir ese permiso en Opera Cloud." % len(buenos)), folio)     # cambio 1.2 (tickets Zoho 09/12/2026)
         ult = intentos[-1]
         if ult["clase"] == "error" and not buenos:
             if ult["n"] is not None:
-                h("POR REPROCESAR", _et(ult["serie"], ult["doc"]), ult.get("numero_comprobante"), folio, _motivo(ult))
+                h("POR REPROCESAR", _et(ult["serie"], ult["doc"]), ult.get("numero_comprobante"), ext, _motivo(ult), folio)
                 id_req = str(ult.get("id_req") or "")
-                plan.append((ult.get("bill") or folio, str(ult.get("numero_comprobante")),
+                plan.append((ult.get("bill") or ext, str(ult.get("numero_comprobante")),
                              id_req if re.fullmatch(r"\d{15,}", id_req) else ""))
             else:
-                h("SIN NUMERO", "", "", folio, _motivo(ult))
+                h("SIN NUMERO", "", "", ext, _motivo(ult), folio)
         elif ult["clase"] == "":
             try:
                 t = ult.get("fecha_in")
                 t = t if isinstance(t, datetime) else datetime.fromisoformat(str(t)[:19])
                 if ahora - t > timedelta(hours=horas_pendiente):
-                    h("PENDIENTE", _et(ult["serie"], ult["doc"]), ult.get("numero_comprobante") or "", folio,
-                      "sin estado desde %s" % t.strftime("%Y-%m-%d %H:%M"))
+                    h("PENDIENTE", _et(ult["serie"], ult["doc"]), ult.get("numero_comprobante") or "", ext,
+                      "sin estado desde %s" % t.strftime("%Y-%m-%d %H:%M"), folio)
             except (ValueError, TypeError):
                 pass
     # contra la tabla de secuenciales
@@ -303,7 +339,8 @@ def conciliar(filas, secuenciales=(), bills_opera=(), horas_pendiente=2, max_hue
                       "; saltos sin contar: %s" % ", ".join("%d->%d" % x for x in saltos[:3]) if saltos else ""))
     # lista de OPERA
     if bills_opera:
-        vistos = {str(f.get("bill") or "").strip() for f in filas} | set(por_folio)
+        vistos = ({str(f.get(k) or "").strip() for f in filas for k in ("bill", "id_externo", "folio")}   # cambio v1.3
+                  | {k for k in por_folio if "|" not in k})
         for b in bills_opera:
             if str(b).strip() and str(b).strip() not in vistos:
                 h("NO LLEGO A FLIP", "", "", b, "no aparece en log_tramas_flip en el periodo: revisar la interfaz OPERA -> OFIS")
@@ -443,19 +480,30 @@ def sql_consecutivos(dias=7, tabla="sat_logging.dbo.log_tramas_flip"):
         "-- Conciliador de consecutivos (solo lectura)",
         ("DECLARE @desde datetime = DATEADD(day, -%d, GETDATE());" % int(dias)) if dias and int(dias) > 0
         else "DECLARE @desde datetime = '19000101';   -- Todo",
-        "-- 1) Mismo numero en folios distintos",
-        "SELECT numero_comprobante, COUNT(DISTINCT id_externo) folios FROM %s WITH (NOLOCK)" % tabla,
-        "WHERE fecha_in >= @desde AND ISNULL(numero_comprobante,'') <> ''",
-        "GROUP BY numero_comprobante HAVING COUNT(DISTINCT id_externo) > 1;",
-        "-- 2) Folio con mas de un numero",
-        "SELECT id_externo, COUNT(DISTINCT numero_comprobante) numeros, MIN(numero_comprobante) primero, MAX(numero_comprobante) ultimo",
-        "FROM %s WITH (NOLOCK) WHERE fecha_in >= @desde AND ISNULL(numero_comprobante,'') <> ''" % tabla,
-        "GROUP BY id_externo HAVING COUNT(DISTINCT numero_comprobante) > 1;",
-        "-- 3) Ultimo intento de cada folio en error (candidatos a reproceso)",
-        ";WITH u AS (SELECT *, ROW_NUMBER() OVER (PARTITION BY id_externo ORDER BY fecha_in DESC) r",
+        # cambio v1.3: el folio es hotel|FolioNo|FolioType de la trama (id_externo cambia en cada envio);
+        # sin FolioNo legible queda id_externo. Necesita SQL Server 2016+ (DECOMPRESS / JSON_VALUE).
+        "IF OBJECT_ID('tempdb..#f') IS NOT NULL DROP TABLE #f;",
+        ";WITH j AS (SELECT id, id_externo, numero_comprobante, estado, fecha_in,",
+        "  CAST(DECOMPRESS(SUBSTRING(CAST('' AS XML).value('xs:base64Binary(sql:column(\"trama\"))','varbinary(max)'),5,2147483647))"
+        " AS varchar(max)) js",
         "  FROM %s WITH (NOLOCK) WHERE fecha_in >= @desde)" % tabla,
-        "SELECT id_externo, numero_comprobante, estado, fecha_in FROM u WHERE r = 1",
-        "  AND (estado LIKE '%ERR%' OR estado LIKE '%RECHAZ%' OR estado LIKE '%FALL%') ORDER BY fecha_in;",
+        "SELECT id, id_externo, numero_comprobante, estado, fecha_in,",
+        "  COALESCE(CASE WHEN ISJSON(js) = 1 THEN ISNULL(JSON_VALUE(js,'$.DocumentInfo.HotelCode'),'') + '|'",
+        "    + JSON_VALUE(js,'$.FolioInfo.FolioHeaderInfo.FolioNo') + '|' + ISNULL(JSON_VALUE(js,'$.DocumentInfo.FolioType'),'') END,",
+        "    id_externo) folio",
+        "INTO #f FROM j;",
+        "-- 1) Mismo numero en folios distintos",
+        "SELECT numero_comprobante, COUNT(DISTINCT folio) folios FROM #f",
+        "WHERE ISNULL(numero_comprobante,'') <> ''",
+        "GROUP BY numero_comprobante HAVING COUNT(DISTINCT folio) > 1;",
+        "-- 2) Folio con mas de un numero (revisar el estado de cada uno: solo cuenta si quedaron bien los dos)",
+        "SELECT folio, COUNT(DISTINCT numero_comprobante) numeros, MIN(numero_comprobante) primero, MAX(numero_comprobante) ultimo",
+        "FROM #f WHERE ISNULL(numero_comprobante,'') <> ''",
+        "GROUP BY folio HAVING COUNT(DISTINCT numero_comprobante) > 1;",
+        "-- 3) Ultimo intento de cada folio en error (candidatos a reproceso)",
+        ";WITH u AS (SELECT *, ROW_NUMBER() OVER (PARTITION BY folio ORDER BY fecha_in DESC) r FROM #f)",
+        "SELECT folio, id_externo, numero_comprobante, estado, fecha_in FROM u WHERE r = 1",
+        "  AND (estado IN ('2','3') OR estado LIKE '%ERR%' OR estado LIKE '%RECHAZ%' OR estado LIKE '%FALL%') ORDER BY fecha_in;",
         "-- 4) Siguiente de cada consecutivo (comparar con el maximo numero de su serie)",
         "SELECT * FROM sat_catalogo.dbo.sc_emision_documento WITH (NOLOCK);",
     ])
@@ -480,7 +528,7 @@ def sql_rechazos(cols, dias=7, tabla="sat_comprobante.dbo.co_comprobante_rechaza
 
 
 def captura_conciliacion(res):
-    filas = [(x["nivel"], x["tipo"], x["serie"] + " " + x["numero"], x["id_externo"][:20], x["detalle"][:50])
+    filas = [(x["nivel"], x["tipo"], x["serie"] + " " + x["numero"], (x.get("folio") or x["id_externo"])[:20], x["detalle"][:50])
              for x in res["hallazgos"] if x["tipo"] != "HUECO"][:20]
     filas += ["HUECO %s %s" % (x["serie"], x["numero"][:70]) for x in res["hallazgos"] if x["tipo"] == "HUECO"][:4]
     filas.append("%d folio(s): %s" % (res["folios"], ", ".join("%s %d" % kv for kv in res["resumen"].items()) or "sin novedades"))
@@ -556,17 +604,21 @@ def leer_flip(c, dias=7, top=20000, tabla="dbo.log_tramas_flip", base="sat_loggi
         d = dict(zip([n.lower() for n in nombres], r))
         d["id_req"] = d.get(col_idreq.lower(), "") if col_idreq else ""
         out.append(d)
+    for d in out:
+        cab = cabecera_trama(d.get("trama"))             # nuevo v1.1: tipo de documento para separar las series
+        d["tipo"] = d.get("tipo") or cab.get("tipo", "")
+        d["pais"] = cab.get("pais", "")
+        d["folio"] = cab.get("folio", "")                # nuevo v1.3: FolioNo, la llave del folio
+        d["hotel"] = cab.get("hotel", "")
     # bill solo de los que pueden ir al lote (el último intento en error): evita decodificar miles de tramas
     ultimo = {}
     for d in sorted(out, key=lambda x: str(x.get("fecha_in"))):
-        ultimo[str(d.get("id_externo"))] = d
+        ultimo[llave_folio(d) or str(d.get("id") or "")] = d     # cambio v1.3: ultimo intento por FolioNo
     for d in ultimo.values():
         if clase_estado(d.get("estado")) == "error":
             d["bill"] = bill_de_trama(d.get("trama"))
     for d in out:
-        cab = cabecera_trama(d.pop("trama", None))       # nuevo v1.1: tipo de documento para separar las series
-        d["tipo"] = d.get("tipo") or cab.get("tipo", "")
-        d["pais"] = cab.get("pais", "")
+        d.pop("trama", None)
     return out
 
 
@@ -806,8 +858,8 @@ def gui(ejecutar=True):
             self.l_c = QLabel("", objectName="conteo")
             l1.addWidget(self.l_c)
             v.addWidget(c1)
-            self.t_c = tabla(("Nivel", "Tipo", "Serie", "Número(s)", "Folio (id_externo)", "Detalle"),
-                             (70, 150, 120, 220, 170))
+            self.t_c = tabla(("Nivel", "Tipo", "Serie", "Número(s)", "Folio (FolioNo)", "id_externo", "Detalle"),   # cambio v1.3
+                             (70, 150, 120, 220, 110, 150))
             v.addWidget(self.t_c, 1)
             return w
 
@@ -837,7 +889,8 @@ def gui(ejecutar=True):
                 H = self.res["hallazgos"]
                 self.t_c.setRowCount(len(H))
                 for i, x in enumerate(H):
-                    for j, val in enumerate((x["nivel"], x["tipo"], x["serie"], x["numero"], x["id_externo"], x["detalle"])):
+                    for j, val in enumerate((x["nivel"], x["tipo"], x["serie"], x["numero"], x.get("folio", ""), x["id_externo"],
+                                              x["detalle"])):                      # cambio v1.3: + FolioNo
                         it = QTableWidgetItem(str(val))
                         it.setToolTip(str(val))
                         if j == 0:
@@ -873,7 +926,8 @@ def gui(ejecutar=True):
             r, _ = QFileDialog.getSaveFileName(self, "Guardar CSV", "conciliacion.csv", "CSV (*.csv)")
             if r:
                 with open(r, "w", newline="", encoding="utf-8-sig") as f:
-                    w = csv.DictWriter(f, ("nivel", "tipo", "serie", "numero", "id_externo", "detalle"), delimiter=";")
+                    w = csv.DictWriter(f, ("nivel", "tipo", "serie", "numero", "folio", "id_externo", "detalle"), delimiter=";",
+                                       extrasaction="ignore")                          # cambio v1.3: + folio
                     w.writeheader()
                     w.writerows(self.res["hallazgos"])
                 self.estado("Guardado %s" % r)

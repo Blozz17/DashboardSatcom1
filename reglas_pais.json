@@ -1,6 +1,6 @@
 {
  "_leeme": "Reglas fiscales por pais que el Doctor de tramas (y por el, la aduana de Reprocesos) revisa antes de reenviar. Se editan aqui, sin tocar el codigo. tipo: presente | igual | distinto | prefijo | rango | edad_max_min | futura_min. pais: CO, EC, CR, PA, BO o * (todos). solo_no_autorizado: la regla no aplica a comprobantes ya autorizados. En titulo y detalle se puede usar {valor}, {prefijo}, {numero}, {inicio}, {fin}, {minutos}. fix: clave de correccion automatica del Doctor (opcional).",
- "version": 19,
+ "version": 24,
  "reglas": [
   {
    "id": "bo_sello_3min",
@@ -70,7 +70,7 @@
    "detalle": "Los entes rechazan fechas posteriores a la recepcion. Revisar la hora del servidor o del POS."
   }
  ],
- "_leeme_mensajes": "mensajes (nuevo v2, Doctor 1.13): catalogo de rechazos del ente fiscal. patron = expresion regular sobre el mensaje de rechazo; causa y accion = lo que muestra el Doctor y va al texto del cliente; fix = clave de correccion automatica del Doctor (opcional, debe existir); no_reenviar = true si reenviar duplica o empeora (Reprocesos lo deja en manual). Fuente: SARA (manual de mySatcom) y tickets. prevencion (nuevo v4, Doctor 1.18) = que hacer para que no se repita; sale en el texto al cliente. Se agregan sin tocar el codigo; los mensajes del codigo siguen valiendo.",
+ "_leeme_mensajes": "mensajes (nuevo v2, Doctor 1.13): catalogo de rechazos del ente fiscal. patron = expresion regular sobre el mensaje de rechazo; causa y accion = lo que muestra el Doctor y va al texto del cliente; fix = clave de correccion automatica del Doctor (opcional, debe existir); no_reenviar = true si reenviar duplica o empeora (Reprocesos lo deja en manual). Fuente: SARA (manual de mySatcom) y tickets. prevencion (nuevo v4, Doctor 1.18) = que hacer para que no se repita; sale en el texto al cliente. Se agregan sin tocar el codigo; los mensajes del codigo siguen valiendo. v23 (11/12/2026): +41 mensajes de la Base de Conocimientos Colombia (Apipos/Simphony, SQL, Flip, Micros, mySatcom); sin datos de clientes.",
  "mensajes": [
   {
    "pais": "CO",
@@ -264,8 +264,16 @@
    "pais": "EC",
    "patron": "EmisoresNoValidaFechaProcesoEC|fecha de emisi[oó]n.{0,80}(anterior|no (est[aá] )?permit|fuera de|control)",
    "causa": "mySatcom (Ecuador) no crea comprobantes con fecha de emisión anterior a la de hoy, salvo para el emisor y la fecha habilitados en EmisoresNoValidaFechaProcesoEC (desde la 6.5.2/6.5.3). Reprocesar siempre consulta primero al SRI; el control solo aplica al crear uno nuevo.",
-   "accion": "Si el SRI no lo tiene: cambiar la fecha de emisión a hoy y borrar la clave de acceso, o pedir a Satcom que habilite ese emisor y esa fecha en EmisoresNoValidaFechaProcesoEC (formato NEMONICO|dd/MM/aaaa; con * para cualquier emisor). Si el SRI ya lo autorizó, no hay nada que reprocesar. Ojo (ticket 53944): cambiar la fecha emite un documento NUEVO con otro secuencial; el original queda sin usar y el SRI puede observar secuencias vecinas con fechas distintas, así que conviene confirmarlo con el cliente antes.",
+   "accion": "Si el SRI no lo tiene: cambiar la fecha de emisión a hoy y borrar la clave de acceso, o pedir a Satcom que habilite ese emisor y esa fecha en EmisoresNoValidaFechaProcesoEC (formato NEMONICO|dd/MM/aaaa; con * para cualquier emisor). Si el SRI ya lo autorizó, no hay nada que reprocesar.",
    "prevencion": "Reprocesar el mismo día de la emisión; el cliente debe saber que un reproceso tardío sale con fecha de hoy."
+  },
+  {
+   "pais": "EC",
+   "patron": "fecha de emisi[oó]n del comprobante.{0,40}es diferente a la fecha de proceso autorizada",
+   "causa": "mySatcom (Ecuador): la fecha de emisión del DTO no es la fecha del día en que se procesa (la «fecha de proceso autorizada» es la del intento de reproceso, la misma de FechaIN). Pasa al reprocesar un día distinto al de la emisión. Es el único error del comprobante: los impuestos y totales no están en discusión.",
+   "accion": "Si el SRI no lo tiene: poner la fecha de hoy en FechaEmision, FechaEmisionPais y FechaEmisionFormatoPais, quitar ClaveAcceso, EstadoComprobante, FechaIN y FechaAutorizacion y reprocesar el mismo día (el Doctor lo hace con «Ecuador: poner la fecha de hoy»). O pedir a Satcom que habilite ese emisor y esa fecha en EmisoresNoValidaFechaProcesoEC.",
+   "prevencion": "Reprocesar el mismo día de la emisión.",
+   "fix": "ec_fecha_hoy"
   },
   {
    "pais": "CR",
@@ -570,6 +578,335 @@
    "accion": "Consultar la clave en Hacienda; si está autorizada, actualizar el estado sin reenviar.",
    "prevencion": "",
    "no_reenviar": true
+  },
+  {
+   "pais": "CR",
+   "patron": "cabys.{0,80}(porcentaje|tarifa).{0,40}(impuesto|IVA)|(porcentaje|tarifa).{0,40}(impuesto|IVA).{0,60}cabys|cabys.{0,60}no (esta|está) en la lista de bienes",
+   "causa": "Hacienda rechaza la línea porque el CABYS no corresponde al porcentaje de impuesto enviado, o el código no está en la lista vigente de bienes y servicios (ticket 24996: el cliente ve el código en la lista pero la tarifa asociada es otra).",
+   "accion": "Revisar el CABYS de la línea contra el catálogo vigente de Hacienda y la tarifa de IVA que se envía; corregir en el origen (código de transacción o artículo) y reprocesar.",
+   "prevencion": "Validar CABYS y tarifa al crear el artículo o código de transacción."
+  },
+  {
+   "pais": "CR",
+   "patron": "(cuadre|descuadre|no cuadra\\w*).{0,40}(formas? de pago|medios? de pago)|(formas? de pago|medios? de pago).{0,60}(no (cuadra|coincide)|diferen\\w+).{0,40}(total|comprobante)",
+   "causa": "Factura rechazada por cuadre de formas de pago: la suma de los medios de pago no coincide con el total del comprobante (ticket 28795).",
+   "accion": "Corregir la estructura del XML/DTO para que los pagos sumen el total, procesar y confirmar la autorización.",
+   "prevencion": "El Doctor compara pagos contra total antes de reprocesar."
+  },
+  {
+   "pais": "CR",
+   "patron": "duplicad\\w+.{0,80}(no (las |los )?(detect\\w+|present\\w+)|solo (las |los )?deja\\w* como rechazad\\w+)|regulariz\\w+.{0,40}(documentos?|facturas?).{0,40}duplicad",
+   "causa": "Documentos duplicados que quedaron como rechazados y no se muestran como duplicados en mySatcom (ticket 32484).",
+   "accion": "Regularizar el documento en la plataforma para que figure como duplicado y no reenviar; confirmar en Hacienda con la clave original.",
+   "prevencion": "",
+   "no_reenviar": true
+  },
+  {
+   "pais": "CR",
+   "patron": "cabys.{0,80}(obligatori\\w+|anexo 4\\.4|desde (finales de )?octubre)|no (es posible|se puede) tomar(lo)? de la columna.{0,40}cabys",
+   "causa": "Desde octubre de 2025 (Anexo 4.4) Hacienda exige el CABYS en cada línea; si el origen no lo manda ni se puede tomar de otra columna, se requiere desarrollo del lado de la implementación (ticket 36101, escalado a comercial).",
+   "accion": "No reenviar: pedir al cliente cargar el CABYS en el origen (artículo o código de transacción) o escalar a comercial para el desarrollo de mapeo.",
+   "prevencion": "Alerta de productos sin CABYS (ALERTA V5) antes de que Hacienda los rechace.",
+   "no_reenviar": true
+  },
+  {
+   "pais": "EC",
+   "patron": "(nota de cr[eé]dito|NC).{0,120}(bot[oó]n de )?void.{0,120}(fecha de emisi[oó]n|misma fecha)|fecha de emisi[oó]n.{0,80}(nota de cr[eé]dito|NC).{0,80}(fecha de la factura|d[ií]a anterior)",
+   "causa": "La NC hecha con el botón Void de Simphony reabre el mismo check y lo deja en 0, por eso toma la fecha de emisión de la factura y no la de hoy (ticket 34231): mySatcom muestra la fecha de la factura.",
+   "accion": "No es un error de la trama: explicar al cliente. Emitir la NC el mismo día de la factura o, si es de días anteriores, ingresar los ítems en negativo con la misma forma de pago y datos de la factura.",
+   "prevencion": "Capacitar a caja: la NC fuera del día se emite con ítems en negativo, no con Void.",
+   "no_reenviar": true
+  },
+  {
+   "pais": "EC",
+   "patron": "(tirilla|valor total).{0,100}(10 ?% de servicio|servicio|propina).{0,100}(nota de cr[eé]dito|NC)|(nota de cr[eé]dito|NC).{0,100}(total).{0,60}(no (incluye|suma\\w*)|sin).{0,40}(propina|servicio)",
+   "causa": "En la NC el total de la tirilla de Simphony o del comprobante no incluye el 10% de servicio o la propina, y no cuadra contra la factura ni contra mySatcom y sus reportes (ticket 37121).",
+   "accion": "Ajustar la plantilla de la tirilla en Simphony (reinicio de CAPS al día siguiente) y revisar cómo mySatcom y el reporte suman el servicio; probar primero en el ambiente de test.",
+   "prevencion": ""
+  },
+  {
+   "pais": "EC",
+   "patron": "punto de emisi[oó]n.{0,80}(incorrecto|equivocado|erroneo|desv[ií]o)|notas? de cr[eé]dito.{0,100}(002-001|punto (anterior|de emisi[oó]n incorrecto))",
+   "causa": "Las notas de crédito salen con el punto de emisión de otro establecimiento (ejemplo 002-001) en lugar del correcto (ticket 36911).",
+   "accion": "Corregir en el portal mySatcom la parametrización y el catálogo del punto de emisión de las NC del establecimiento, y probar una NC nueva. No reenviar las ya emitidas con el punto equivocado sin evaluar la ventana del SRI.",
+   "prevencion": "Alinear catálogos de establecimiento y punto de emisión entre facturas y NC al dar de alta un local."
+  },
+  {
+   "pais": "EC",
+   "patron": "(pdf|RIDE).{0,60}(nota de cr[eé]dito|NC).{0,100}(descuadr\\w+|no cuadra\\w*)|descuadre.{0,60}(propina|total).{0,60}(pdf|RIDE|preview)|c[oó]digo de barras.{0,60}clave de acceso",
+   "causa": "El PDF (RIDE) de la NC muestra un descuadre de propina o total en escenarios no contemplados por la plantilla; el XML autorizado está correcto (ticket 32303).",
+   "accion": "Corregir la plantilla del PDF de NC para que los totales cuadren en todos los escenarios (y el tamaño del código de barras de la clave de acceso); replicar a todos los establecimientos.",
+   "prevencion": "",
+   "no_reenviar": true
+  },
+  {
+   "pais": "EC",
+   "patron": "(secuencial\\w*|numeraci[oó]n).{0,80}(simphony).{0,120}(satcom|portal).{0,80}(diferente|distinto)|punto manual.{0,100}(mysatcom|portal)|notas? de cr[eé]dito.{0,60}(punto|emitid\\w+).{0,40}manual",
+   "causa": "Las NC emitidas a mano desde el portal de mySatcom usan un punto de emisión manual, distinto del automático que usa Simphony: aunque el establecimiento sea el mismo, los secuenciales son distintos y no hay duplicidad (ticket 36978).",
+   "accion": "No es error: confirmar en la tabla de puntos de emisión cuál es el manual y cuál el automático y explicar al cliente que no se sincronizan entre sí.",
+   "prevencion": "",
+   "no_reenviar": true
+  },
+  {
+   "pais": "EC",
+   "patron": "(nota de cr[eé]dito|NC).{0,100}errores? en (el )?bloque de impuestos|bloque de impuestos.{0,60}(error\\w*|inconsisten\\w+)",
+   "causa": "La NC no autorizó por errores en el bloque de impuestos de la trama (ticket 38057): el SRI valida que base, tarifa y valor de cada impuesto cuadren.",
+   "accion": "Revisar en el Doctor el bloque de impuestos de la NC (código, tarifa, base y valor), corregir el DTO y reprocesar evaluando la ventana del SRI.",
+   "prevencion": "Verificar que la NC repita los mismos códigos de impuesto de la factura original."
+  },
+  {
+   "pais": "CO",
+   "patron": "Newtonsoft\\.?Json.{0,120}(cannot find|could not load)|Could not load file or assembly 'Newtonsoft",
+   "causa": "Simphony/Apipos E0025: falta la DLL Newtonsoft.Json en la Extension Application de Harmonized (o no corresponde a la version de Harmonized instalada).",
+   "accion": "Copiar la Newtonsoft.Json del paquete Harmonized de la version instalada a ...\\Simphony\\WebServer\\wwwroot\\EGateway\\Handlers\\ExtensionApplications\\Harmonized y reiniciar. La ultima version de Harmonized no funciona con la DLL de versiones anteriores.",
+   "prevencion": "Al instalar o actualizar Harmonized, copiar tambien las DLL del paquete de esa misma version."
+  },
+  {
+   "pais": "CO",
+   "patron": "C:\\\\Clientes\\\\Cliente\\.?txt|Could not find a part of the path.{0,30}Clientes",
+   "causa": "AppClientes (datos del cliente): en la particion C de la CAPS no existe la carpeta Clientes.",
+   "accion": "Crear la carpeta C:\\Clientes en la CAPS y volver a facturar."
+  },
+  {
+   "pais": "CO",
+   "patron": "\\bE5031\\b|Parser Template Structure|parserSchema\\.xsd|DataExtTableListHeader",
+   "causa": "Simphony E5031: el parser template no cumple el esquema (por ejemplo el nodo WORKSTATIONS escrito en singular como WORKSTATION).",
+   "accion": "Corregir el parser template (nombre de la tabla WORKSTATIONS en plural), volver a subirlo en el EMC, hacer reload y reiniciar la CAPS.",
+   "prevencion": "Validar el parser contra el parserSchema.xsd antes de subirlo."
+  },
+  {
+   "pais": "CO",
+   "patron": "is not a valid AllXsd value",
+   "causa": "Simphony E0025 'The string is not a valid AllXsd value': el payload trae un valor invalido; la base lo asocia a caracteres especiales en productos marchados, nombre de propiedad o RVC, plantillas (parser) sin descargar o cruzadas, o parser antiguo.",
+   "accion": "Revisar caracteres especiales en los productos marchados, nombre de propiedad/RVC y espacios en botones del EMC; validar que el parser template que llega es el correcto del EMC (plantillas descargadas y no cruzadas). Si no hay nada de eso, buscar el caracter en el payload con el SEQ."
+  },
+  {
+   "pais": "CO",
+   "patron": "Forma de pago no mapeada|#Sec(ERES|SETP)",
+   "causa": "Apipos E2097: forma de pago no mapeada. En la base: al parser le falta la linea de esa forma de pago (ej. VISA) o las formas de pago se configuraron por enterprise en vez de por property en el EMC.",
+   "accion": "Agregar la forma de pago al parser template (y subirlo), o configurarla por property en el EMC; luego reload y reintentar. Revisar el Revisor de Simphony (TenderMediaMapping).",
+   "prevencion": "Al crear una forma de pago, mapearla en el parser y configurarla por property."
+  },
+  {
+   "pais": "CO",
+   "patron": "No existe un secuencial configurado|No se pudo generar el secuencial|Error BDD:\\s*1",
+   "causa": "Apipos E2097: no hay secuencial/resolucion configurado para esa estacion o punto (o las fechas del site no coinciden con el EMC).",
+   "accion": "Ejecutar el script de secuenciales; validar las resoluciones y secuenciales del site (deben coincidir con el EMC: numeracion y fechas). Si la estacion depende de una CAPS y factura por workstation, asociar la resolucion en el site.",
+   "prevencion": "Cargar el secuencial de cada punto antes de salir a produccion."
+  },
+  {
+   "pais": "CO",
+   "patron": "Connection Timeout Expired.{0,500}spfdb_get_secuencial|spfdb_get_secuencial.{0,300}timeout",
+   "causa": "Apipos E2097: tiempo de espera agotado al pedir el secuencial a la base fiscalDB (conexion lenta o base saturada/llena).",
+   "accion": "Reiniciar la estacion si es de conexion; revisar el servicio SQL y el espacio de fiscalDB (purgar LOG_TRAMAS/TRANSACCION_FE y reorganizar indices si esta llena)."
+  },
+  {
+   "pais": "CO",
+   "patron": "no contiene el emisor en informaci[oó]n adicional|El Pin no contiene",
+   "causa": "mySatcom (Apipos): el payload no trae el emisor/nombre de software/Id de software/PIN en la informacion adicional, o la licencia no esta activa.",
+   "accion": "Activar la licencia en mySatcom y validar que el PIN del payload es el digitado en el emisor."
+  },
+  {
+   "pais": "CO",
+   "patron": "\\bE0098\\b|Data Extension DE_SATCOM_\\w+ not found",
+   "causa": "Simphony E0098: no existe la Data Extension DE_SATCOM_* (p. ej. CodigoImpuesto) en el producto marchado.",
+   "accion": "Validar que los productos marchados tengan impuestos y su DE_SATCOM_CodigoImpuesto en Menu Item Class y Menu Item Maintenance del EMC.",
+   "prevencion": "Asignar impuesto y Data Extension a todo producto nuevo antes de venderlo."
+  },
+  {
+   "pais": "CO",
+   "patron": "E4015.{0,400}\\(500\\) Internal Server Error",
+   "causa": "Simphony E4015 (500): Harmonized llega al API de integraciones y este falla. En la base: caracteres especiales en el payload (nombre de mesa, botones con espacios), IP mal puesta en HarmonyConfig, servicio del API caido o parser/plantillas desactualizados.",
+   "accion": "Revisar el payload y buscar caracteres especiales (ej. '&' en el nombre de la mesa: ubicar la posicion que da el SEQ y linearizar el XML), espacios en botones del EMC, IP en HarmonyConfig y que el servicio del API de integraciones este activo."
+  },
+  {
+   "pais": "CO",
+   "patron": "E4015.{0,400}\\(400\\) Bad Request",
+   "causa": "Simphony E4015 (400): la solicitud de Harmonized fue rechazada; la base lo liga a firewall activo, estacion sin reiniciar hace mucho, o plantillas del parser que no se descargan (necesita proxy / links cruzados).",
+   "accion": "Revisar firewall y proxy, reiniciar la estacion y confirmar que el parser template se descarga en el repositorio; si no se descarga, dejar el parser manual (el problema es la version de Simphony)."
+  },
+  {
+   "pais": "CO",
+   "patron": "E4015.{0,400}Unable to connect to the remote server",
+   "causa": "Simphony E4015: no hay conexion con el API de integraciones (servicio caido o red).",
+   "accion": "Ir a Servicios y verificar que el API de integraciones este activo; validar red y que la IP/puerto de HarmonyConfig sea la del servidor del API."
+  },
+  {
+   "pais": "CO",
+   "patron": "Extension application( not found)?:\\s*AppClientes|Event Not Found",
+   "causa": "Simphony: la Extension Application AppClientes no esta cargada o no esta acorde con la version de Simphony.",
+   "accion": "Deshabilitar la ext app en el EMC, reload full en la CAPS y reiniciar; volver a subirla, reload, reiniciar y probar. Confirmar que es la version de AppClientes que corresponde a la de Simphony."
+  },
+  {
+   "pais": "CO",
+   "patron": "error: 26 - Error Locating Server|network-related or instance-specific error occurred",
+   "causa": "SQL Server inalcanzable desde AppClientes/API: servicio SQL Browser detenido, instancia o clave mal puestas en el config de datos cliente, o conexion de red a la base.",
+   "accion": "Activar el servicio SQL Browser, validar las conexiones y la instancia/contrasena del config de AppClientes (datos cliente) y que el servidor de BD este arriba."
+  },
+  {
+   "pais": "CO",
+   "patron": "\\bInvalid account\\b",
+   "causa": "Simphony 'Invalid account' al pagar: la interfaz hacia Opera/PMS no esta en check-in para esa cuenta o la forma de pago (PI) no corresponde.",
+   "accion": "Pedir a la propiedad validar el estado de la interfaz hacia Opera: la PI con la forma de pago debe estar en check-in."
+  },
+  {
+   "pais": "CO",
+   "patron": "\\bE0202\\b|not compatible with this Simphony Version",
+   "causa": "Simphony E0202: Harmonized no es compatible con la version de Simphony instalada.",
+   "accion": "Volver a subir Oracle.Harmony.SimphonyInterface.dll del paquete que corresponde a la version de Simphony de la propiedad y reiniciar."
+  },
+  {
+   "pais": "CO",
+   "patron": "No cash drawer assigned",
+   "causa": "Simphony: el usuario/estacion no tiene caja (cash drawer) asignada.",
+   "accion": "Pedir al cliente asignar la caja al usuario o estacion en el EMC."
+  },
+  {
+   "pais": "CO",
+   "patron": "\\bE4030\\b",
+   "causa": "Simphony E4030: Harmonized no recibio respuesta del partner fiscal (API de integraciones).",
+   "accion": "Verificar que el servicio del API de integraciones este activo, la IP de HarmonyConfig (el servicio esta debajo del API integrador) y la conexion de red."
+  },
+  {
+   "pais": "CO",
+   "patron": "Value cannot be null\\.? \\(Parameter 'source'\\)",
+   "causa": "Apipos E2097: el payload no trae los data extensions de las formas de pago (tender media).",
+   "accion": "En Page Design validar hacia donde apunta la forma de pago y revisar el parser template (la forma de pago debe tener sus data extensions)."
+  },
+  {
+   "pais": "CO",
+   "patron": "NO EXISTEN VALIDA PARA PA[IÍ]S",
+   "causa": "AppClientes: falta la fila de validacion de Colombia en la tabla VALIDA_FE de fiscalDB (o el pais del cliente esta mal escrito).",
+   "accion": "Insertar en VALIDA_FE la fila de COLOMBIA (INSERT INTO VALIDA_FE (CH_PAIS, CH_VALIDA, CH_SIZE, CH_CEDULA, CH_JURIDICA, CH_DIMEX, CH_NITE, CH_PASAPORTE) VALUES ('COLOMBIA','SIZE','0',0,0,0,0,0)) y revisar el nombre del pais en la base de clientes."
+  },
+  {
+   "pais": "CO",
+   "patron": "Out of Disk Space|insufficient disk space in filegroup|Could not allocate a new page for database 'fiscalDB'",
+   "causa": "Sin espacio en disco (CAPS) o fiscalDB llena: la transaccion no se puede completar.",
+   "accion": "Liberar espacio. Si es fiscalDB: SET RECOVERY SIMPLE, vaciar por bloques LOG_TRAMAS y TRANSACCION_FE, reconstruir indices y SHRINKDATABASE (script de la base de conocimiento).",
+   "prevencion": "Programar el purgado de LOG_TRAMAS/TRANSACCION_FE en las propiedades con mucho volumen."
+  },
+  {
+   "pais": "CO",
+   "patron": "System\\.OutOfMemoryException",
+   "causa": "Simphony: la memoria RAM de la estacion llego al tope y no pudo completar la transaccion.",
+   "accion": "Reiniciar la estacion y revisar el consumo de memoria (procesos, version de Simphony)."
+  },
+  {
+   "pais": "CO",
+   "patron": "payload no tiene punto de emisi[oó]n",
+   "causa": "Apipos E2097: el payload no trae punto de emision; la base indica verificar desde que ambiente (property/RVC) se esta facturando.",
+   "accion": "Verificar el ambiente desde donde se factura y la configuracion de punto/estacion en el site y en el EMC."
+  },
+  {
+   "pais": "CO",
+   "patron": "Cannot connect to WMI provider|0x80041010",
+   "causa": "SQL Server Configuration Manager no abre (WMI): clase no valida 0x80041010.",
+   "accion": "Seguir el procedimiento de Microsoft 'Error message when you open Configuration Manager' (recompilar los MOF de SQL con mofcomp)."
+  },
+  {
+   "pais": "CO",
+   "patron": "unclosed literal string|XmlTextReaderImpl\\.Throw",
+   "causa": "XML invalido: caracter especial sin escapar (comun: '&' en el nombre de la mesa, ej. 'Pasante A&B').",
+   "accion": "Con la posicion que da el SEQ (Line 1, position N), linearizar el payload (Notepad++: XML Tools > Linearize), ubicar el caracter y corregir el nombre en Simphony.",
+   "prevencion": "No usar '&', tildes ni caracteres especiales en nombres de mesa, producto o boton."
+  },
+  {
+   "pais": "CO",
+   "patron": "netcorecheck\\.exe",
+   "causa": "El instalador del API de integraciones no corre: version de Windows no compatible (Windows 8 o anterior) o .NET Framework faltante.",
+   "accion": "Instalar el API en un Windows compatible e instalar .NET Framework requerido."
+  },
+  {
+   "pais": "CO",
+   "patron": "Cannot Import dll.{0,120}InnoSetup|InnoSetup\\.dll",
+   "causa": "El instalador no abre: falta .NET Framework en el equipo.",
+   "accion": "Instalar el .NET Framework requerido y repetir la instalacion."
+  },
+  {
+   "pais": "CO",
+   "patron": "CultureName.{0,80}(compatible|Regional Settings)",
+   "causa": "Harmonized: CultureName de HarmonyConfig no es compatible con la configuracion regional de Windows.",
+   "accion": "Alinear CultureName del HarmonyConfig (EMC, Data Extensions de la workstation) con la configuracion regional del equipo: el mensaje pide es-CO; la base usa en-US como idioma de referencia cuando es-CO da problemas."
+  },
+  {
+   "pais": "CO",
+   "patron": "Input string was not in a correct format",
+   "causa": "Apipos E2097: formato numerico invalido; en la base casi siempre es una propina que el tag del payload no mapea bien.",
+   "accion": "Revisar en el payload el tag de propina (ServiceCharge/Tip) y su mapeo en el parser template; corregir la propina mal mapeada."
+  },
+  {
+   "pais": "CO",
+   "patron": "La transacci[oó]n no contiene detalles",
+   "causa": "Apipos E2097: el payload llego sin detalles de venta (nada pasa el filtro del parser o el cheque esta en cero). Solucion especifica no documentada en la base.",
+   "accion": "Revisar el payload y los filtros del parser template (los items en cero se manejan con filtros en el parser)."
+  },
+  {
+   "pais": "CO",
+   "patron": "fewer columns in the INSERT statement.{0,200}CHECK_FE|INSERT INTO CHECK_FE",
+   "causa": "AppClientes: la tabla CHECK_FE de fiscalDB no tiene todas las columnas que el aplicativo inserta (base de datos o AppClientes de versiones distintas). Solucion no documentada en la base.",
+   "accion": "Comparar la version de AppClientes con la de los scripts de fiscalDB y correr los scripts de la version instalada."
+  },
+  {
+   "pais": "CO",
+   "patron": "Could not load type 'SubmitCheckEventDelegate'",
+   "causa": "Simphony: la Extension Application no corresponde a la version de Simphony instalada.",
+   "accion": "Subir la ext app que corresponde a la version de Simphony, reload y reiniciar."
+  },
+  {
+   "pais": "CO",
+   "patron": "SQL Server \\d{4} Setup|Database Engine Services.{0,40}Failed|0x851A001A",
+   "causa": "La instalacion de SQL Server falla: caso de Windows 11 25H2 (sector fisico del disco NVMe).",
+   "accion": "En CMD como administrador: fsutil fsinfo sectorinfo C: y REG ADD \"HKLM\\SYSTEM\\CurrentControlSet\\Services\\stornvme\\Parameters\\Device\" /v ForcedPhysicalSectorSizeInBytes /t REG_MULTI_SZ /d \"* 4095\" /f; luego desinstalar todo SQL, borrar registros, reiniciar y reinstalar."
+  },
+  {
+   "pais": "CO",
+   "patron": "Check not saved in the Check and Posting database",
+   "causa": "Simphony: cheque no guardado en la base de Check and Posting; la base lo liga a un apagado forzado del equipo en plena transaccion.",
+   "accion": "Reiniciar la estacion/CAPS correctamente y validar la base de Check and Posting; evitar apagados forzados."
+  },
+  {
+   "pais": "CO",
+   "patron": "Could not login to database",
+   "causa": "Simphony: la estacion no pudo conectarse a la base de datos al registrar el pago (red o internet).",
+   "accion": "Validar la conexion a internet/red de la estacion en los pagos y reintentar."
+  },
+  {
+   "pais": "CO",
+   "patron": "No se esperaba <Requerimiento",
+   "causa": "Apipos: respuesta con formato inesperado; la base lo liga a links de las plantillas (parser) cruzados.",
+   "accion": "Revisar los links de las plantillas del parser en el EMC y volver a descargarlas/subirlas."
+  },
+  {
+   "pais": "CO",
+   "patron": "permission denied.{0,60}(view|table)|(view|table).{0,60}permission denied",
+   "causa": "MICROS 5.7: Harmonized no tiene permisos sobre una vista/tabla de la base de datos.",
+   "accion": "Entrar a SQL Central con las credenciales de la propiedad, abrir la vista o tabla del error, ir a Privilegios y asignar los usuarios custom y micros (capacitacion 3 de Micros)."
+  },
+  {
+   "pais": "CO",
+   "patron": "(no puede ser anulada|ya (fue )?aceptada por (el )?(cliente|adquirente))",
+   "causa": "mySatcom: la factura que se quiere afectar con la NC ya fue aceptada por el cliente final y no se puede anular.",
+   "accion": "Revisar el documento asociado a la nota credito; no reenviar la NC (la factura aceptada no se anula)."
+  },
+  {
+   "pais": "CO",
+   "patron": "(mismo|misma) folio.{0,60}(bill ?number)?.{0,60}duplicad|duplicad.{0,60}(folio|bill ?number)",
+   "causa": "Flip/Opera Cloud: documento duplicado por 'Resend Invoice' (mismo folio y bill number); se envia una nueva transaccion a mySatcom.",
+   "accion": "No reenviar: confirmar que el documento original ya esta autorizado; el duplicado es esperado al usar Resend Invoice en Opera Cloud."
+  },
+  {
+   "pais": "CO",
+   "patron": "terminal ?id.{0,80}secuencial|secuencial.{0,80}terminal ?id|OFIS.{0,60}terminal",
+   "causa": "Flip: version vieja de OFISFLIP que no arma el terminal id, por eso no se asigna secuencial.",
+   "accion": "Pedir al cliente que solicite a Oracle la actualizacion de OFISFLIP."
+  },
+  {
+   "pais": "CR",
+   "patron": "evento de SIM tmed.{0,40}no se ejecut|[ií]ndice de interfaz\\s*0",
+   "causa": "Simphony CR: no se ejecuto el evento de medio de pago; la interfaz FuncionesSAT no esta habilitada en la tienda nueva.",
+   "accion": "Habilitar la interface FUNCIONESSAT en la tienda (Interfaces Enterprise/Property) y en los RVC (RVC Parameters > Interfaces).",
+   "prevencion": "Al abrir una tienda nueva, habilitar FuncionesSAT en la propiedad y en cada RVC."
   }
  ]
 }

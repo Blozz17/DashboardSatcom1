@@ -279,7 +279,8 @@ def archivos_de(rutas):
         r = str(r).strip().strip('"')
         if os.path.isdir(r):
             out += sorted(f for f in glob.glob(os.path.join(r, "*")) if re.search(r"\.(xml|txt)$", f, re.I)
-                          and not re.search(r"_corregido\.", f, re.I))
+                          and not re.search(r"_corregido\.", f, re.I)
+                          and not re.fullmatch(r"_?(resumen\w*|eventos)\.txt", os.path.basename(f), re.I))   # 11/12: informes de otras herramientas no son tramas
         elif os.path.isfile(r):
             out.append(r)
         else:
@@ -293,6 +294,17 @@ UTC_PAIS = {"BO": -4, "CO": -5, "EC": -5, "PA": -5, "CR": -6}
 
 def _pais(texto_pais):
     return PAISES.get(re.sub(r"[^a-z]", "", (texto_pais or "").lower()), "")
+
+
+def pais_por_clave(clave):
+    """11/12: país por la clave de acceso cuando la trama no trae <Pais>: 49 dígitos = Ecuador (SRI), 50 dígitos que
+    empiezan con 506 = Costa Rica. Otro caso: "" (no se adivina)."""
+    c = re.sub(r"\s", "", clave or "")
+    if c.isdigit() and len(c) == 49:
+        return "Ecuador"
+    if c.isdigit() and len(c) == 50 and c.startswith("506"):
+        return "Costa Rica"
+    return ""
 
 
 def _num(v):
@@ -371,8 +383,11 @@ def diagnosticar(ruta):
                           "Típico de la Leyenda («NÂ° 453», «RECLAMACIÃ“N»). Puede dar ErrorEstructuraXml. Se reparan los textos.",
                           "mojibake"))
     cod = g("Codigo").zfill(2) if g("Codigo").isdigit() else g("Codigo")   # Bolivia manda 1 en vez de 01
+    pais_txt = g("Pais")
+    if not _pais(pais_txt):                              # 11/12: los DTO que baja mySatcom no traen <Pais>: se deduce
+        pais_txt = pais_por_clave(g("ClaveAcceso")) or pais_txt
     d.update(tipo=TIPOS_DOC.get(cod, g("Descripcion") or "?"), numero=g("NumeroDocumento") or "—", estado=g("EstadoComprobante") or "—",
-             pais=_pais(g("Pais")), pais_nombre=g("Pais"), fecha=g("FechaEmision"), total=g("TotalConImpuestos"),
+             pais=_pais(pais_txt), pais_nombre=pais_txt, fecha=g("FechaEmision"), total=g("TotalConImpuestos"),
              idreq=g("IdRequerimiento"), idext=g("IdExterno"), ruc=g("RucEmisor"), emisor=g("RazonSocialEmisor"),
              cliente="%s %s" % (g("Cliente/TipoIdentificacion"), g("Cliente/NumeroIdentificacion")))
     campos = {(c.findtext("Descripcion") or "").strip().upper(): (c.findtext("Valor") or "").strip()
@@ -412,7 +427,19 @@ def diagnosticar(ruta):
     if m and not autorizado:
         try:
             f = date(int(m.group(3)), int(m.group(2)), int(m.group(1))) if m.group(1) else date(int(m.group(4)), int(m.group(5)), int(m.group(6)))
-            if (date.today() - f).days > 0 and d["pais"] != "BO":       # en Bolivia la fecha la pone la correccion
+            hoy_ec = hora_pais("EC").date()
+            if d["pais"] == "EC" and f != hoy_ec:             # 11/12: Ecuador no acepta una fecha que no sea la de hoy
+                fin = re.search(r"<FechaIN>\s*(\d{1,2})/(\d{1,2})/(\d{4})", texto)      # fecha de proceso ya registrada
+                nota_in = (" mySatcom ya registró el proceso el %s (FechaIN), distinto de la emisión: es el error «la fecha de "
+                           "emisión es diferente a la fecha de proceso autorizada»." % ("%s/%s/%s" % fin.groups())
+                           if fin and (int(fin.group(3)), int(fin.group(2)), int(fin.group(1))) != f else "")
+                H.append(Hallazgo("ERROR", "Fecha de emisión %s (%s)" % (d["fecha"][:10], (
+                    "hace %d días" % (hoy_ec - f).days) if f < hoy_ec else "fecha futura"),
+                    "Ecuador solo acepta la fecha actual del país (hoy es %s).%s Se pone la de hoy en FechaEmision, "
+                    "FechaEmisionPais y FechaEmisionFormatoPais, y se quitan EstadoComprobante, ClaveAcceso, FechaIN y "
+                    "FechaAutorizacion para que mySatcom genere la clave nueva (lleva la fecha)." % (hoy_ec.strftime("%d/%m/%Y"), nota_in),
+                    "ec_fecha_hoy"))
+            elif (date.today() - f).days > 0 and d["pais"] not in ("BO", "EC"):       # en Bolivia la fecha la pone la correccion
                 H.append(Hallazgo("AVISO", "Fecha de emisión %s (hace %d días)" % (d["fecha"][:10], (date.today() - f).days),
                                   "Si el país no acepta fechas pasadas, actualizarla con Reprocesos."))
         except ValueError:
@@ -455,7 +482,8 @@ def diagnosticar(ruta):
 
     # ---- detalles e impuestos
     detalles = raiz.findall("Detalles/Detalle")
-    sum_det = sum(_num(x.findtext("Total")) for x in detalles)
+    # 11/12: los DTO de mySatcom (Simphony EC) traen SubTotal por línea y no Total
+    sum_det = sum(_num(x.findtext("Total") if x.find("Total") is not None else x.findtext("SubTotal")) for x in detalles)
     sum_imp = 0.0
     base_total = 0.0
     sin_imp, identidad, imp_vacio = [], 0, 0
@@ -479,8 +507,13 @@ def diagnosticar(ruta):
     # quedan como AVISO; siguen en ERROR en las de otros origenes, que es donde se vio «impuestos not complete».
     campos_ia = {(c.findtext("Descripcion") or "").strip().upper() for c in raiz.findall("InformacionAdicional/Campo")}
     de_opera = d["pais"] == "EC" and {"BILL NO", "FOLIO"} <= campos_ia and not {"CHECKNUMBER", "RVC"} & campos_ia
-    nv_ec = "AVISO" if de_opera else "ERROR"
-    nota_opera = " En tramas de Opera/FLIP viene así y se autoriza: solo corregir si el SRI devolvió ese error." if de_opera else ""
+    # 11/12: un DTO que baja mySatcom (ya tiene IdRequerimiento y estado) con el nombre del impuesto vacío en las líneas: en el
+    # caso HRI/EC de 33 facturas Simphony mySatcom solo mostraba el error de fecha, no el de impuestos -> aviso, no error
+    de_mysatcom = bool(g("IdRequerimiento")) and bool(g("EstadoComprobante"))
+    nv_ec = "AVISO" if (de_opera or de_mysatcom) else "ERROR"
+    nota_opera = (" En tramas de Opera/FLIP viene así y se autoriza: solo corregir si el SRI devolvió ese error." if de_opera else
+                  " En un DTO que ya pasó por mySatcom no está confirmado que cause rechazo: corregir solo si mySatcom/el SRI "
+                  "muestran «impuestos not complete» (la corrección solo rellena el nombre, no cambia valores)." if de_mysatcom else "")
     if identidad or imp_vacio:
         H.append(Hallazgo(nv_ec, "Impuestos incompletos: %d <Identidad> suelto(s), %d <Impuesto> vacío(s)" % (identidad, imp_vacio),
                           "Da «impuestos not complete» en el SRI." + nota_opera, "impuestos"))
@@ -1071,7 +1104,8 @@ FIXES = OrderedDict([
     ("cr_totales", "Costa Rica: TotalGravado, TotalExento y TotalExonerado = suma de sus mercancías y servicios"),
     ("id_espacios", "Quitar espacios y saltos de línea dentro de NumeroIdentificacion del receptor"),
     ("ec_pasaporte", "Ecuador: identificación con letras = pasaporte (TipoIdentificacion 06)"),
-    ("ec_tipo_id", "Ecuador: poner el TipoIdentificacion que corresponde al largo (13 dígitos = RUC 04, 10 = cédula 05)"),
+    ("ec_fecha_hoy", "Ecuador: poner la fecha de hoy en la emisión (no acepta otra) y quitar ClaveAcceso y campos de reproceso"),
+    ("ec_tipo_id","Ecuador: poner el TipoIdentificacion que corresponde al largo (13 dígitos = RUC 04, 10 = cédula 05)"),
 ])
 cargar_mensajes()                                        # nuevo v1.13: catalogo de rechazos de reglas_pais.json
 
@@ -1114,6 +1148,34 @@ def sellar_texto(texto, ahora=None):
         return "<%s>%s</%s>" % (campo, v, campo)
     for campo in CAMPOS_SELLO_BO:
         texto = re.sub(r"<(%s)>([^<]*)</%s>" % (campo, campo), nueva, texto, count=1)
+    return texto
+
+
+def hora_pais(pais="EC"):
+    """11/12: hora actual del país (UTC_PAIS, sin horario de verano)."""
+    return datetime.now(timezone.utc) + timedelta(hours=UTC_PAIS.get(pais, 0))
+
+
+def fecha_hoy_texto(texto, hoy=None):
+    """11/12 (Ecuador): FechaEmision, FechaEmisionPais y FechaEmisionFormatoPais con la fecha de hoy del país, cada una en
+    el formato que traía (dd/MM/yyyy o yyyy-MM-dd, con o sin hora; la hora que traía se conserva). Las vacías o en 0001 no
+    se tocan. Además quita EstadoComprobante, ClaveAcceso, FechaIN y FechaAutorizacion (la clave lleva la fecha)."""
+    hoy = hoy or hora_pais("EC")
+
+    def nueva(m):
+        campo, vieja = m.group(1), m.group(2)
+        v = vieja.strip()
+        if re.match(r"0001-|\d{1,2}/\d{1,2}/0001", v):
+            return m.group(0)
+        if re.match(r"\d{4}-\d\d-\d\d", v):
+            return "<%s>%s%s</%s>" % (campo, hoy.strftime("%Y-%m-%d"), v[10:], campo)
+        if re.match(r"\d{1,2}/\d{1,2}/\d{4}", v):
+            return "<%s>%s%s</%s>" % (campo, hoy.strftime("%d/%m/%Y"), re.sub(r"^\d{1,2}/\d{1,2}/\d{4}", "", v), campo)
+        return m.group(0)
+    for campo in CAMPOS_SELLO_BO:
+        texto = re.sub(r"<(%s)>([^<]*)</%s>" % (campo, campo), nueva, texto, count=1)
+    for t in CAMPOS_REPROCESO:
+        texto = _quitar_tag(texto, t)
     return texto
 
 
@@ -1641,6 +1703,12 @@ def corregir_texto(texto, fixes):
             texto = _desmojibake(texto)
         elif fix == "cufe":
             texto = _vaciar(texto, "Cufe")
+        elif fix == "quitar_idreq":                      # 11/12: opcional (casilla), deja <IdRequerimiento /> vacío
+            texto = _vaciar(texto, "IdRequerimiento")
+        elif fix == "ec_fecha_hoy":
+            texto = fecha_hoy_texto(texto)
+        elif fix.startswith("secuencial="):              # 11/12: opcional, solo edita el XML (no toca ninguna BD)
+            texto = cambiar_secuencial(texto, fix.split("=", 1)[1])
         elif fix == "bo_cajero":
             texto = _bo_cajero(texto)
         elif fix == "sn77777":
@@ -1649,8 +1717,25 @@ def corregir_texto(texto, fixes):
                 return re.sub(r"<IdExterno>\s*0\s*</IdExterno>", "<IdExterno>77777</IdExterno>", b, count=1)
             texto = re.sub(r"<Cliente\b[^>]*>.*?</Cliente>", cliente, texto, count=1, flags=re.S)
         if texto != antes:
-            hechas.append(FIXES.get(fix, fix))
+            hechas.append("Dejar vacío el IdRequerimiento" if fix == "quitar_idreq" else
+                          "Cambiar el NumeroDocumento (secuencial) a %s" % fix.split("=", 1)[1] if fix.startswith("secuencial=")
+                          else FIXES.get(fix, fix))
     return texto, hechas
+
+
+def cambiar_secuencial(texto, nuevo):
+    """11/12 (opcional): pone `nuevo` en el NumeroDocumento de la cabecera (no el de DocumentosAsociados). Conserva los
+    ceros a la izquierda del largo que ya tenía. Solo edita el texto: no adelanta ni toca ningún secuencial de BD."""
+    nuevo = re.sub(r"\D", "", str(nuevo))
+    if not nuevo:
+        return texto
+    corte = re.search(r"<DocumentosAsociados\b", texto)
+    m = re.search(r"<NumeroDocumento>([^<]*)</NumeroDocumento>", texto)
+    if not m or (corte and m.start() > corte.start()):
+        return texto
+    viejo = m.group(1).strip()
+    valor = nuevo.zfill(len(viejo)) if viejo.isdigit() else nuevo
+    return texto[:m.start(1)] + valor + texto[m.end(1):]
 
 
 def corregir_archivo(ruta, fixes, en_sitio=False):
@@ -2044,6 +2129,15 @@ def gui(iniciales=None, ejecutar=True):
             self.c_reproceso = QCheckBox("Quitar reproceso aun si está autorizado")
             self.c_reproceso.setToolTip("Quita EstadoComprobante, ClaveAcceso, FechaIN y FechaAutorizacion también en los autorizados")
             col.addWidget(self.c_reproceso)
+            self.c_idreq = QCheckBox("Dejar vacío el IdRequerimiento")        # 11/12, opcional
+            self.c_idreq.setToolTip("Opcional. Al corregir, también deja <IdRequerimiento /> vacío en cada trama\n"
+                                    "(mySatcom la trata como requerimiento nuevo). Desmarcado: se conserva.")
+            col.addWidget(self.c_idreq)
+            self.e_sec = QLineEdit(placeholderText="Cambiar secuencial: empezar en… (opcional)")
+            self.e_sec.setToolTip("Opcional. Pone este número en el NumeroDocumento de la cabecera de cada trama corregida "
+                                  "y sigue +1 por trama, en el orden de la lista.\nSolo edita el XML: no toca ningún "
+                                  "secuencial de la base de datos. Vacío: se conserva el número.")
+            col.addWidget(self.e_sec)
             col.addStretch(1)
             self.b_corregir = QPushButton("Corregir lo corregible", objectName="primario")
             self.b_corregir.setToolTip("Aplica las correcciones automáticas a las tramas seleccionadas (o a todas)")
@@ -2319,15 +2413,31 @@ def gui(iniciales=None, ejecutar=True):
                                                   "Usuario de Opera que cerró el folio (va en InformacionAdicional > "
                                                   "CAJERO).\nVacío o Cancelar: esas tramas quedan sin ese cambio.")
                 CAJERO_BO = (nombre or "").strip() if ok else ""
+            sec = re.sub(r"\D", "", self.e_sec.text())
+            sec_n = None
+            if self.e_sec.text().strip():
+                if not sec:
+                    return QMessageBox.warning(self, "Secuencial", "El secuencial inicial debe ser un número.")
+                sec_n = int(sec)
+                if QMessageBox.question(self, "Cambiar secuencial", "Se cambiará el NumeroDocumento de %d trama(s): de %s "
+                                        "a %s (+1 por trama, en el orden de la lista).\nSolo cambia el XML. ¿Seguir?" % (
+                                            len(objetivo), sec, int(sec) + len(objetivo) - 1)
+                                        ) != QMessageBox.StandardButton.Yes:
+                    return
             for d in objetivo:
                 fixes = list(OrderedDict.fromkeys(d.get("fixes", [])))
                 if self.c_lineas.isChecked():
                     fixes = ["bo_descuento_lineas" if f == "bo_descuento" else f for f in fixes]
                 if self.c_reproceso.isChecked() and "reproceso" not in fixes:
                     fixes.append("reproceso")
-                if not fixes or (d.get("ok") and not self.c_reproceso.isChecked()):
+                if self.c_idreq.isChecked() and "quitar_idreq" not in fixes:
+                    fixes.append("quitar_idreq")
+                if sec_n is None and (not fixes or (d.get("ok") and not (self.c_reproceso.isChecked() or self.c_idreq.isChecked()))):
                     saltados += 1
                     continue
+                if sec_n is not None:                        # con secuencial pedido, todas las del objetivo, en orden
+                    fixes.append("secuencial=%d" % sec_n)
+                    sec_n += 1
                 try:
                     salida, hechas, diff = corregir_archivo(d["archivo"], fixes, self.c_sitio.isChecked())
                 except OSError as ex:
@@ -2423,6 +2533,8 @@ def main(argv=None):
     ap.add_argument("--corregir", action="store_true", help="escribe *_corregido.xml con las correcciones automaticas")
     ap.add_argument("--en-sitio", action="store_true", help="con --corregir: sobrescribe el original")
     ap.add_argument("--descuento-en-lineas", action="store_true", help="Bolivia 1013: reparte el descuento en las lineas")
+    ap.add_argument("--secuencial-inicial", type=int, default=0, help="con --corregir: NumeroDocumento desde ese número, +1 por trama (opcional)")
+    ap.add_argument("--vaciar-idreq",action="store_true", help="con --corregir: deja vacío el IdRequerimiento (opcional)")
     ap.add_argument("--sellar", action="store_true", help="Bolivia: pone la hora actual en FechaEmision, FechaEmisionPais y FechaEmisionFormatoPais (justo antes de enviar)")
     ap.add_argument("--informe", metavar="DOCX", help="genera el informe Word (+ HTML) en esa ruta")
     ap.add_argument("--in-a-dto", action="store_true", help="convierte tramas In del POS al DTO de mySatcom (ver in_a_dto.py)")
@@ -2470,11 +2582,17 @@ def main(argv=None):
     imprimir(diags)
     correcciones = []
     if a.corregir:
+        sec_n = a.secuencial_inicial or None
         for d in diags:
-            if d.get("fixes") and not d.get("ok"):
-                fixes = list(OrderedDict.fromkeys(d["fixes"]))
+            if (d.get("fixes") and not d.get("ok")) or a.vaciar_idreq or sec_n:
+                fixes = list(OrderedDict.fromkeys(d.get("fixes") or []))
+                if sec_n:
+                    fixes.append("secuencial=%d" % sec_n)
+                    sec_n += 1
                 if a.descuento_en_lineas:
                     fixes = ["bo_descuento_lineas" if f == "bo_descuento" else f for f in fixes]
+                if a.vaciar_idreq:
+                    fixes.append("quitar_idreq")
                 salida, hechas, _ = corregir_archivo(d["archivo"], fixes, a.en_sitio)
                 if hechas:
                     correcciones.append((d["archivo"], salida, hechas))
