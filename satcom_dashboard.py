@@ -1440,11 +1440,15 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
                                f=random.uniform(0, 6.3), s=random.uniform(0.3, 1.2)) for _ in range(70)]
             self.reloj = QTimer(self)
             self.reloj.timeout.connect(self.update)
-            self.ritmo(33)
+            self.ritmo(50)
 
         def ritmo(self, ms):
-            if self.animar:
+            if not self.animar:
+                return
+            if ms:
                 self.reloj.start(ms)
+            else:                                        # ventana sin foco o minimizada: no repintar nada
+                self.reloj.stop()
 
         def mouse_en(self, pos):
             self.mouse = pos
@@ -4041,9 +4045,9 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
             elif e.type() == QEvent.Type.Resize and obj is getattr(self, "area", None):
                 QTimer.singleShot(0, self.ubicar)                 # cambio v3.5.1: la rejilla sigue al ancho real del
             elif e.type() == QEvent.Type.WindowActivate and obj is self:  # área (en el .exe único quedaba en 1 columna)
-                self.fondo.ritmo(33)
+                self.fondo.ritmo(50)
             elif e.type() == QEvent.Type.WindowDeactivate and obj is self:
-                self.fondo.ritmo(120)
+                self.fondo.ritmo(0)                              # liviano: sin foco, el fondo se queda quieto
             elif (e.type() == QEvent.Type.KeyPress and obj is getattr(self, "buscar", None) and RH   # nuevo v3.10
                   and e.matches(QKeySequence.StandardKey.Paste)):
                 t = QApplication.clipboard().text() or ""
@@ -4639,6 +4643,8 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
 
         # ── acciones ─────────────────────────────────────────────────────
         def hora(self):
+            if not self.isVisible() or self.isMinimized():      # liviano: oculta en la bandeja o minimizada, no pinta
+                return
             ahora = datetime.now()
             self.l_hora.setText(ahora.strftime("%H:%M"))
             dias = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
@@ -4791,7 +4797,7 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
                 ST.poner_animaciones(self.fondo.animar)
             if self.fondo.animar:
                 self.fondo.t0 = time.time()
-                self.fondo.ritmo(33)
+                self.fondo.ritmo(50)
             else:
                 self.fondo.reloj.stop()
             for t in self.tarjetas.values():
@@ -4820,7 +4826,7 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
     app.setStyleSheet(hoja_estilo())
     if animar:                                           # cambio: preferencia común a todos los módulos (si hay tema)
         animar = (ST.animaciones_activas() if ST and hasattr(ST, "animaciones_activas")
-                  else str(cfg.value("animar", True)).lower() in ("true", "1"))
+                  else str(cfg.value("animar", False)).lower() in ("true", "1"))
     v = Ventana(carpeta, animar)
     if ST:                                               # nuevo: mayusculas y halo solo con Midnight Gold
         ST.pulir(v, brillo=es_midnight(T) and animar, tema=T, mayus=False)   # cambio v3.13: títulos sin mayúsculas forzadas
@@ -4865,6 +4871,11 @@ def main(argv=None):
             print("%-40s %-18s %s" % (r["archivo"][:40], r["donde"], r["detalle"]))
         print("%d coincidencia(s)." % len(res))
         return 0
+    try:                                                 # liviano: prioridad baja para no estorbar el resto del PC
+        import ctypes
+        ctypes.windll.kernel32.SetPriorityClass(ctypes.windll.kernel32.GetCurrentProcess(), 0x00004000)
+    except Exception:
+        pass
     try:
         gui(carpeta, animar=not a.sin_animacion, portable=True if a.portable else None)   # cambio v3.1
     except ImportError:

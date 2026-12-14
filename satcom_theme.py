@@ -485,7 +485,13 @@ def ajustes(org, app):                                  # nuevo: en modo portabl
 
 
 def animaciones_activas():
-    return str(ajustes(*_PREF).value("animar", True)).lower() in ("true", "1")   # cambio: ajustes() (portable)
+    """Modo liviano: animaciones APAGADAS por defecto (el fondo repintaba la ventana ~30 veces por segundo
+    y recargaba la PC). Una sola vez se apaga la preferencia ya guardada; el usuario puede volver a encenderla."""
+    s = ajustes(*_PREF)
+    if not s.value("liviano_v1", False) in (True, "true", "1", 1):
+        s.setValue("liviano_v1", True)
+        s.setValue("animar", False)
+    return str(s.value("animar", False)).lower() in ("true", "1")
 
 
 def cargar_preferencia():

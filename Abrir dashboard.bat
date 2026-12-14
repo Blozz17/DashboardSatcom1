@@ -14,4 +14,4 @@ if "%PY%"=="" (
   echo Instalando la libreria de la interfaz ^(solo la primera vez^)...
   %PY% -m pip install --user PySide6-Essentials
 )
-if "%PY%"=="py" (start "" pyw "%~dp0satcom_dashboard.py") else (start "" pythonw "%~dp0satcom_dashboard.py")
+if "%PY%"=="py" (start "" /belownormal pyw "%~dp0satcom_dashboard.py") else (start "" /belownormal pythonw "%~dp0satcom_dashboard.py")
