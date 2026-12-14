@@ -14,7 +14,7 @@ class TituloVisor(unittest.TestCase):
         self.assertEqual(FR.titulo_visor({}), "RX folio")
 
     def test_version(self):
-        self.assertEqual(FR.VERSION, "1.25")
+        self.assertEqual(FR.VERSION, "1.27")
         self.assertIn("JSON a pantalla completa", open(FR.__file__, encoding="utf-8").read())
 
 

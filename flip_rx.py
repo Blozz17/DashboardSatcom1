@@ -51,7 +51,7 @@ import sys
 import unicodedata
 from collections import OrderedDict, defaultdict
 
-VERSION = "1.25"                                         # 11/12/2026: 1.25 «Crear config desde trama» separa los hoteles que comparten NIT (BHA/BIH): el hotel se pide por cada trama y se reconoce por el Punto de la trama; el folio se busca solo entre los del hotel elegido; 03/12/2026: 1.24 botón «JSON a pantalla completa» (visor_json, con búsqueda) para el RX del folio elegido; 02/12/2026: 1.23 el consecutivo de Colombia se limpia si se escribe con prefijo; 1.22 veredicto del folio al buscar en la BD; 1.21 cargar tramas ofuscadas (exporte de SSMS o trama pegada); 1.20 buscar en la BD (log_tramas_flip, solo lectura); 1.19 buscar por nombre (huésped, pagador, empresa); 1.18: un RX con estructura rara (FolioInfo lista, montos texto) ya no revienta
+VERSION = "1.27"                                         # 14/12/2026: 1.27 reproceso en lote: columnas opcionales cedula y tipo de documento, y "-" = numero lo asigna Satcom; 1.26 la busqueda por BillNo/FolioNo/FiscalFolioId es parcial (contiene, sin mayusculas ni tildes) en la tabla y en la linea de comandos (si no hay exacta); 11/12/2026: 1.25 «Crear config desde trama» separa los hoteles que comparten NIT (BHA/BIH): el hotel se pide por cada trama y se reconoce por el Punto de la trama; el folio se busca solo entre los del hotel elegido; 03/12/2026: 1.24 botón «JSON a pantalla completa» (visor_json, con búsqueda) para el RX del folio elegido; 02/12/2026: 1.23 el consecutivo de Colombia se limpia si se escribe con prefijo; 1.22 veredicto del folio al buscar en la BD; 1.21 cargar tramas ofuscadas (exporte de SSMS o trama pegada); 1.20 buscar en la BD (log_tramas_flip, solo lectura); 1.19 buscar por nombre (huésped, pagador, empresa); 1.18: un RX con estructura rara (FolioInfo lista, montos texto) ya no revienta
 # cambio v1.17: modulo de trama de Ecuador (_trama_ec)
 
 HDR = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d[.,]\d+) \| (T\d+) \| (P\d+) \| (\w+)\s*\|: ?(.*)$")
@@ -892,13 +892,20 @@ def busca_nombre(t, nombre):
 
 
 def buscar(txs, bill=None, folio=None, fiscalid=None, cualquiera=None, nombre=None):
-    def ok(t):
+    def ok(t, parcial):
+        # cambio 1.26: si no hay coincidencia exacta, busca "contiene" sin distinguir mayusculas
+        def eq(a, b):
+            if parcial:
+                return normalizar(a) in normalizar(b)
+            return a == b
         if cualquiera is not None:
-            return cualquiera in (t["bill"], t["folio"], t["fiscalid"])
-        return ((bill is None or t["bill"] == bill) and (folio is None or t["folio"] == folio)
-                and (fiscalid is None or t["fiscalid"] == fiscalid)
+            return any(eq(cualquiera, v) for v in (t["bill"], t["folio"], t["fiscalid"]))
+        return ((bill is None or eq(bill, t["bill"])) and (folio is None or eq(folio, t["folio"]))
+                and (fiscalid is None or eq(fiscalid, t["fiscalid"]))
                 and (nombre is None or busca_nombre(t, nombre)))
-    hallados = [t for t in txs if ok(t)]
+    hallados = [t for t in txs if ok(t, False)]
+    if not hallados and any(v for v in (bill, folio, fiscalid, cualquiera)):
+        hallados = [t for t in txs if ok(t, True)]
     if not hallados and cualquiera is not None and len(normalizar(cualquiera)) >= 3:
         hallados = [t for t in txs if busca_nombre(t, cualquiera)]     # v1.19: si no es un numero, por nombre
     return hallados
@@ -2072,11 +2079,23 @@ def leer_plan(texto):
         if len(partes) < 2 or not resto:
             errores.append("Linea %d: falta el numero de factura (%s)" % (n, l))
             continue
-        nums = re.findall(r"\d+", resto[0])
+        # cambio 1.27: columnas opcionales despues del numero: cedula y tipo de documento; "-" en el numero = lo asigna Satcom
+        if resto[0] in ("-", "--"):
+            nums = [""]
+        else:
+            nums = re.findall(r"\d+", resto[0])
         if not nums:
             errores.append("Linea %d: el numero '%s' no tiene digitos" % (n, resto[0]))
             continue
-        filas.append(dict(clave=partes[0].strip(), consecutivo=nums[-1].lstrip("0") or "0", id_req=id_req, linea=n))
+        cons = (nums[-1].lstrip("0") or "0") if nums[-1] else ""
+        ced = resto[1].strip() if len(resto) > 1 and resto[1] not in ("-", "--") else ""
+        tipo, resto_n = "", resto[2:]
+        if resto_n and (len(resto_n[0]) <= 2 or resto_n[0] in ("-", "--")):    # tipo de documento: codigo corto
+            tipo = "" if resto_n[0] in ("-", "--") else resto_n[0].strip()
+            resto_n = resto_n[1:]
+        nombre = " ".join(resto_n).strip()                                     # el resto de la linea = nombre del cliente
+        filas.append(dict(clave=partes[0].strip(), consecutivo=cons, id_req=id_req, linea=n, cedula=ced, tipo_id=tipo,
+                          nombre=nombre))
     return filas, errores
 
 
@@ -2120,11 +2139,17 @@ def generar_lote(txs, plan_texto, salida, guardar_rx=False):
             r.update(estado="ERROR", avisos=["no hay RX cargado para %s" % k])
         else:
             usados.add(id(t))
-            xml, avisos = trama_satcom(t["json"], consecutivo=fl["consecutivo"], id_requerimiento=fl["id_req"] or None)
+            xml, avisos = trama_satcom(t["json"], consecutivo=fl["consecutivo"] or None, id_requerimiento=fl["id_req"] or None,
+                                       numero_id=fl.get("cedula") or None, tipo_id=fl.get("tipo_id") or None)   # cambio 1.27
             avisos = [a for a in avisos if not a.startswith("Sin consecutivo")]
+            if fl.get("nombre"):                                                # cambio 1.27: nombre del cliente
+                xml, n_cambios = re.subn(r"(<Cliente>.*?<RazonSocial>)[^<]*(</RazonSocial>)",
+                                         lambda m: m.group(1) + _esc(fl["nombre"]) + m.group(2), xml, count=1, flags=re.S)
+                if not n_cambios:
+                    avisos.append("No se pudo poner el nombre del cliente (la trama no trae RazonSocial)")
             chequeo = revisar_trama(xml)
             malo = any(n_ == "ERROR" for n_, _ in chequeo)
-            nombre = "%sTRAMA_%s_bill%s.xml" % ("REVISAR_" if malo else "", fl["consecutivo"], t["bill"])
+            nombre = "%sTRAMA_%s_bill%s.xml" % ("REVISAR_" if malo else "", fl["consecutivo"] or "sinnumero", t["bill"])
             ruta = os.path.join(salida, nombre)
             with open(ruta, "w", encoding="utf-8", newline="\r\n") as fh:
                 fh.write(xml)
@@ -3122,6 +3147,7 @@ def gui(iniciales=None, tol=0.01, ejecutar=True, modo="rx"):
 
         def refrescar_filas(self):
             aguja = self.buscar.text().strip()
+            norm_aguja = normalizar(aguja)
             campos = CAMPOS[self.campo]
             visibles, exacta = [], None
             for f in range(self.tabla.rowCount()):
@@ -3131,8 +3157,9 @@ def gui(iniciales=None, tol=0.01, ejecutar=True, modo="rx"):
                       or (self.filtro_activo == "rech" and rechazado(x))
                       or (self.filtro_activo == "alerta" and x["_val"] != "OK"))
                 if ok and aguja:
-                    ok = any((busca_nombre(x, aguja) if c == "nombres" else aguja in x[c]) for c in campos)
-                    if ok and exacta is None and any(aguja == x[c] for c in campos if c != "nombres"):
+                    # cambio 1.26: "contiene" sin mayusculas ni tildes en todos los campos
+                    ok = any((busca_nombre(x, aguja) if c == "nombres" else norm_aguja in normalizar(x[c])) for c in campos)
+                    if ok and exacta is None and any(norm_aguja == normalizar(x[c]) for c in campos if c != "nombres"):
                         exacta = f
                 self.tabla.setRowHidden(f, not ok)
                 if ok:
@@ -3405,10 +3432,12 @@ def gui(iniciales=None, tol=0.01, ejecutar=True, modo="rx"):
             lay = QVBoxLayout(d)
             lay.setContentsMargins(20, 18, 20, 16)
             lay.addWidget(QLabel("Reproceso en lote", objectName="titulo"))
-            ayuda = QLabel("Una línea por folio: <b>bill</b> (o folio fiscal), <b>número de la factura</b> y el "
-                           "<b>IdRequerimiento</b> del comprobante que ya existe en mySatcom. Separados por tab, coma, "
+            ayuda = QLabel("Una línea por folio: <b>bill</b> (o folio fiscal), <b>número de la factura</b> (<code>-</code> si lo "
+                           "asigna Satcom), <b>cédula</b>, <b>tipo de documento</b> y <b>nombre del cliente</b> (opcionales, en ese orden; "
+                           "sirven para poner o cambiar los del RX) y el "
+                           "<b>IdRequerimiento</b> del comprobante que ya existe en mySatcom (opcional). Separados por tab, coma, "
                            "punto y coma o espacios; se puede pegar desde Excel.<br>Ej.: <code>118756  FE116984  "
-                           "263161293395324555</code>", objectName="suave")
+                           "1012345678  13  263161293395324555</code> o <code>118944  -  900123456  31  Hotel Sol SAS</code>", objectName="suave")
             ayuda.setWordWrap(True)
             lay.addWidget(ayuda)
             ed = QPlainTextEdit()
