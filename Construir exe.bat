@@ -74,7 +74,7 @@ if defined BOOT call :bootloader || ( pause & exit /b 1 )
 
 set ARGS_ED=
 for /f "usebackq delims=" %%L in (`%VPY% armar_edicion.py %EDICION% --linea`) do set "ARGS_ED=%%L"
-if "%ARGS_ED%"=="" ( echo No se pudo leer ediciones.json. & pause & exit /b 1 )
+if not defined ARGS_ED ( echo No se pudo leer ediciones.json. & pause & exit /b 1 )
 
 rem v3.3: pruebas automaticas antes de armar (saltarlas: Construir exe.bat /sin-pruebas)
 if not defined SINPRUEBAS if exist pruebas\correr_todas.py (
