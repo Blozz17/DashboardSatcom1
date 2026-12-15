@@ -512,6 +512,22 @@ def _edicion_activa():
         return None
 
 
+def _sistemas_activos():
+    """Los sistemas del Inicio de la edicion fijada (Escritorio: solo Opera); sin edicion fijada, todos."""
+    try:
+        import ediciones as _ED
+        ed = _edicion_activa()
+        vis = _ED.sistemas_de(ed) if ed else None
+    except ImportError:
+        vis = None
+    return OrderedDict((k, s) for k, s in SISTEMAS.items() if vis is None or k in vis)
+
+
+def _titulo_edicion():
+    ed = _edicion_activa()
+    return "  ·  %s" % ed.capitalize() if ed else ""
+
+
 def cargar_modulos(carpeta, edicion=None):
     """Modulos de fabrica + modulos.json (si existe). Devuelve (lista, aviso).
     edicion ('escritorio'/'servidor'): deja solo las herramientas de esa edicion; None = todas."""
@@ -2444,8 +2460,8 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
             self.ultimo_resumen = None
             self.lote_filas = []
             self.hilo = None
-            self.setWindowTitle("Centro de herramientas SatcomLa  v%s%s" % (               # cambio v3.1: marca PORTABLE
-                VERSION, "  ·  PORTABLE" if SS and SS.es_portable() else ""))
+            self.setWindowTitle("Centro de herramientas SatcomLa  v%s%s%s" % (             # cambio v3.1: marca PORTABLE; 15/12: edicion
+                VERSION, _titulo_edicion(), "  ·  PORTABLE" if SS and SS.es_portable() else ""))
             self.setWindowIcon(icono_app())
             self.setMinimumSize(820, 600)
             pantalla = QApplication.primaryScreen()
@@ -3310,7 +3326,7 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
                 a = QAction("Abrir %s" % mod["nombre"], m)
                 a.triggered.connect(lambda _=False, mod=mod: self.abrir(mod, False))
                 m.addAction(a)
-            for k, s in SISTEMAS.items():                                # v3.11
+            for k, s in _sistemas_activos().items():                                # v3.11
                 a = QAction("Sistema %s" % s["nombre"], m)
                 a.triggered.connect(lambda _=False, k=k: (self.mostrar_ventana(), self.abrir_sistema(k)))
                 m.addAction(a)
@@ -3684,8 +3700,10 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
             todas = self.todas()
             self.sis_mods = []
             ultimo = str(self.cfg.value("sistema_ultimo", "") or "")
-            for i, (k, s) in enumerate(SISTEMAS.items()):
+            for i, (k, s) in enumerate(_sistemas_activos().items()):
                 n = len(de_sistema(todas, k))
+                if not n:                                           # sistema sin herramientas en esta edicion: no hay tarjeta
+                    continue
                 m = dict(clave="sis_" + k, sistema=k, nombre=s["nombre"], icono=s["icono"], tecla=s["tecla"], script="",
                          args=[], especial="sistema", grupo="sistemas",
                          corta=("Último que usaste · " if k == ultimo else "") + s["corta"],
@@ -3779,7 +3797,7 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
             cab.addWidget(QLabel(s["nombre"], objectName="grupo"))
             cab.addStretch(1)
             otros = QHBoxLayout()
-            for k, x in SISTEMAS.items():                              # saltar a otro sistema sin volver
+            for k, x in _sistemas_activos().items():                              # saltar a otro sistema sin volver
                 if k == sistema:
                     continue
                 b = QPushButton("%s  %s" % (x["tecla"], x["nombre"]), objectName="plano")
@@ -4713,11 +4731,13 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
         # ── paleta ───────────────────────────────────────────────────────
         def comandos(self):
             cmds = []
-            for k, s in SISTEMAS.items():                            # v3.11: los sistemas del inicio
+            for k, s in _sistemas_activos().items():                            # v3.11: los sistemas del inicio
                 cmds.append(("Sistema %s: todas sus herramientas" % s["nombre"], lambda k=k: self.abrir_sistema(k)))
             for m in self.todas():                                   # v3.11: todas, con su sistema
-                nombres = ", ".join(SISTEMAS[s]["nombre"].split(" (")[0] for s in m.get("sistemas", ()) if s in SISTEMAS)
-                cmds.append(("Abrir %s · %s" % (SOLO_PALETA.get(m["clave"], m["nombre"]), nombres if len(m.get("sistemas", ())) < len(SISTEMAS)
+                activos = _sistemas_activos()                        # 15/12: solo los sistemas de la edicion
+                propios_ = [s for s in m.get("sistemas", ()) if s in activos]
+                nombres = ", ".join(SISTEMAS[s]["nombre"].split(" (")[0] for s in propios_)
+                cmds.append(("Abrir %s · %s" % (SOLO_PALETA.get(m["clave"], m["nombre"]), nombres if len(propios_) < len(activos)
                                                  else "todos los sistemas"), lambda m=m: self.abrir(m, False)))
             if RH and any(m["clave"] == "pendientes" for m in self.modulos):   # nuevo v3.10
                 cmds.append(("Informe del día (o revisar hoy, solo lectura)", self.abrir_informe_hoy))

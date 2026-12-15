@@ -35,3 +35,4 @@ ajustes/
 # Capturas sueltas
 *.png
 .ruff_cache/
+build_ediciones/

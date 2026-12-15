@@ -6,7 +6,10 @@ El manifiesto ediciones.json dice que herramienta va en cada edicion y que archi
   herramientas {clave: {"edicion": "ambas|escritorio|servidor", "archivos": [...]}}
   apoyo        {edicion: [archivos]} librerias que esa edicion lleva aunque su herramienta sea de la otra
                (ej. brujula.py usa pendientes.py; Escritorio lo lleva como apoyo, sin tarjeta)
-La edicion actual: variable SATCOM_EDICION, o el archivo edicion.txt junto al exe; por defecto "escritorio".
+  sistemas     {edicion: [sistemas]} que muestra el Inicio (ej. Escritorio solo Opera); sin la clave = todos
+La edicion actual: variable SATCOM_EDICION; luego el edicion.txt EMPAQUETADO en el .exe (app\\edicion.txt, lo escribe
+armar_edicion.py al compilar); luego el edicion.txt junto al .exe; por defecto "escritorio".
+En el .exe los datos viven en <_MEIPASS>\\app (no junto a este modulo): por eso se busca en varias carpetas.
 """
 import json
 import os
@@ -23,9 +26,36 @@ def _carpeta_exe():
     return _AQUI
 
 
+def _carpetas_de_datos():
+    """Donde pueden estar ediciones.json y edicion.txt, en orden: el paquete del .exe, junto al .exe, junto a este modulo."""
+    c = []
+    mei = getattr(sys, "_MEIPASS", "")
+    if mei:
+        c.append(os.path.join(mei, "app"))
+        c.append(mei)
+    c.append(_carpeta_exe())
+    if getattr(sys, "frozen", False):
+        c.append(os.path.join(_carpeta_exe(), "Herramientas SatcomLa"))
+    c.append(_AQUI)
+    vistos, sal = set(), []
+    for x in c:
+        if x and x not in vistos:
+            vistos.add(x)
+            sal.append(x)
+    return sal
+
+
+def _buscar(nombre):
+    for c in _carpetas_de_datos():
+        r = os.path.join(c, nombre)
+        if os.path.isfile(r):
+            return r
+    return ""
+
+
 def cargar_manifiesto(ruta=None):
     """El manifiesto como dict. Si falta o esta danado devuelve uno vacio valido (nunca lanza)."""
-    ruta = ruta or os.path.join(_AQUI, "ediciones.json")
+    ruta = ruta or _buscar("ediciones.json") or os.path.join(_AQUI, "ediciones.json")
     vacio = {"version": 1, "comunes": [], "herramientas": {}, "apoyo": {}}
     try:
         with open(ruta, encoding="utf-8-sig") as f:
@@ -49,7 +79,7 @@ def edicion_explicita():
     v = _valida(os.environ.get("SATCOM_EDICION"))
     if v:
         return v
-    for carpeta in (_carpeta_exe(), _AQUI):
+    for carpeta in _carpetas_de_datos():
         try:
             with open(os.path.join(carpeta, "edicion.txt"), encoding="utf-8-sig") as f:
                 v = _valida(f.readline())
@@ -63,6 +93,13 @@ def edicion_explicita():
 def edicion_actual():
     """'escritorio' (por defecto) o 'servidor'."""
     return edicion_explicita() or "escritorio"
+
+
+def sistemas_de(edicion=None, manifiesto=None):
+    """Sistemas del Inicio que muestra la edicion (lista de claves) o None = todos."""
+    m = manifiesto or cargar_manifiesto()
+    v = (m.get("sistemas") or {}).get(_edicion(edicion))
+    return list(v) if isinstance(v, list) and v else None
 
 
 def _edicion(e):

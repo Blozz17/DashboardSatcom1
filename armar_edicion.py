@@ -33,8 +33,21 @@ def archivos(edicion):
     return [a for a in ediciones.archivos_de(_valida(edicion)) if a != ENTRADA]
 
 
+def escribir_edicion_empaquetada(edicion, carpeta=None):
+    """Escribe edicion.txt (una linea: la edicion) en build_ediciones/<edicion>/ y devuelve su ruta.
+    Va DENTRO del .exe (app/edicion.txt): asi la edicion no depende de un archivo suelto junto al .exe."""
+    ed = _valida(edicion)
+    d = os.path.join(carpeta or os.path.join(_AQUI, "build_ediciones"), ed)
+    os.makedirs(d, exist_ok=True)
+    ruta = os.path.join(d, "edicion.txt")
+    with open(ruta, "w", encoding="utf-8", newline="") as f:
+        f.write(ed + "\r\n")
+    return ruta
+
+
 def argumentos_pyinstaller(edicion, sep=";"):
-    """--hidden-import de cada .py y --add-data de cada archivo o carpeta de la edicion."""
+    """--hidden-import de cada .py y --add-data de cada archivo o carpeta de la edicion
+    (mas el edicion.txt empaquetado, que se escribe aqui)."""
     args = []
     for a in archivos(edicion):
         if a.endswith(".py"):
@@ -44,6 +57,7 @@ def argumentos_pyinstaller(edicion, sep=";"):
     for a in archivos(edicion):
         destino = "app/" + a if os.path.isdir(os.path.join(_AQUI, a)) else "app"
         args += ["--add-data", "%s%s%s" % (a, sep, destino)]
+    args += ["--add-data", "%s%sapp" % (os.path.relpath(escribir_edicion_empaquetada(edicion), _AQUI), sep)]
     return args
 
 

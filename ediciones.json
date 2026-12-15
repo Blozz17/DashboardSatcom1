@@ -179,5 +179,16 @@
    "rescate_ftp.py"
   ],
   "servidor": []
+ },
+ "sistemas": {
+  "escritorio": [
+   "opera"
+  ],
+  "servidor": [
+   "opera",
+   "simphony",
+   "micros",
+   "servidor"
+  ]
  }
 }
