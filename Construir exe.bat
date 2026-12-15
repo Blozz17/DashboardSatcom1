@@ -18,22 +18,33 @@ rem    Arma UN SOLO SatcomHerramientas.exe, sin carpeta _internal ni .zip. Es ma
 rem    llevar, pero se descomprime en TEMP al abrir (tarda unos segundos mas y algunos
 rem    antivirus lo marcan mas que la carpeta).
 rem
+rem  v3.6 (15/12/2026): una edicion por armado.  Construir exe.bat /edicion escritorio|servidor
+rem    Sin la opcion = escritorio. Lo que lleva cada edicion sale de ediciones.json (armar_edicion.py).
+rem    Salen SatcomHerramientas_Escritorio / SatcomHerramientas_Servidor, con edicion.txt al lado del .exe.
+rem    Se puede combinar con /unico, /sin-pruebas y /bootloader.
+rem
 rem  Opcional:  Construir exe.bat /bootloader
 rem    Recompila el arranque de PyInstaller en tu equipo (lo recomienda PyInstaller cuando un
 rem    antivirus marca el .exe). Necesita "Visual Studio Build Tools" (C++) y correr este .bat
 rem    desde "x64 Native Tools Command Prompt".
 rem ==========================================================================
+rem Archivos de todas las ediciones (referencia; lo que lleva cada una sale de ediciones.json): satcom_app.py satcom_dashboard.py satcom_theme.py satcom_sesion.py satcom_core.py avisos_ui.py visor_json.py ediciones.py ediciones.json estado_documento.py informe_dia.py seguimiento.py resumen_hoy.py cierre.py desofuscar.py consulta_tramas.py reglas_pais.json catalogo_bolivia.json fuentes satcom.ico flip_rx.py mapa_buckets.py reproceso_comprobantes.py doctor_tramas.py in_a_dto.py brujula.py desofuscador.html envio_trama.py reproceso_web.py conciliador.py pendientes.py reprocesador_simphony.py reprocesador_tramas.py rescate_ftp.py reemision_cr.py revisor_simphony.py reenvio_simphony.py diagnostico_mysatcom.py cargar_logs_bd.py pulso_centro.py diagnostico_sp.py micros_carga.py
 setlocal EnableExtensions
 cd /d "%~dp0"
 rem v3.4: opciones en cualquier orden
 set UNICO=
 set SINPRUEBAS=
 set BOOT=
-for %%A in (%*) do (
-  if /i "%%~A"=="/unico" set UNICO=1
-  if /i "%%~A"=="/sin-pruebas" set SINPRUEBAS=1
-  if /i "%%~A"=="/bootloader" set BOOT=1
-)
+set EDICION=escritorio
+:args
+if "%~1"=="" goto :args_fin
+if /i "%~1"=="/unico" set UNICO=1
+if /i "%~1"=="/sin-pruebas" set SINPRUEBAS=1
+if /i "%~1"=="/bootloader" set BOOT=1
+if /i "%~1"=="/edicion" ( set "EDICION=%~2" & shift )
+shift
+goto :args
+:args_fin
 set MODO=--onedir
 if defined UNICO set MODO=--onefile
 set PY=
@@ -44,9 +55,13 @@ if "%PY%"=="" (
   pause
   exit /b 1
 )
-for %%F in (satcom_app.py satcom_dashboard.py satcom_theme.py reproceso_comprobantes.py flip_rx.py doctor_tramas.py in_a_dto.py reprocesador_tramas.py rescate_ftp.py diagnostico_mysatcom.py satcom_sesion.py mapa_buckets.py diagnostico_sp.py visor_json.py estado_documento.py pulso_centro.py envio_trama.py satcom_core.py conciliador.py cargar_logs_bd.py reproceso_web.py revisor_simphony.py reenvio_simphony.py reprocesador_simphony.py reemision_cr.py micros_carga.py pendientes.py cierre.py informe_dia.py seguimiento.py brujula.py avisos_ui.py desofuscar.py desofuscador.html resumen_hoy.py satcom.ico version_satcom.txt) do (
-  if not exist "%%F" ( echo Falta %%F en esta carpeta. & pause & exit /b 1 )
-)
+set NOMBRE=
+for /f "delims=" %%N in ('%PY% armar_edicion.py %EDICION% --nombre') do set NOMBRE=%%N
+if "%NOMBRE%"=="" ( echo Edicion desconocida: %EDICION%. Usa /edicion escritorio o /edicion servidor. & pause & exit /b 1 )
+if not exist version_satcom.txt ( echo Falta version_satcom.txt en esta carpeta. & pause & exit /b 1 )
+%PY% armar_edicion.py %EDICION% --faltan
+if errorlevel 1 ( echo Faltan los archivos de arriba para la edicion %EDICION%. & pause & exit /b 1 )
+echo Edicion: %EDICION%  ^(%NOMBRE%^)
 
 echo [1/5] Preparando un entorno aparte (no toca tu Python)...
 if not exist ".venv_exe\Scripts\python.exe" %PY% -m venv .venv_exe || ( echo No se pudo crear el entorno. & pause & exit /b 1 )
@@ -57,11 +72,9 @@ echo [2/5] Instalando PyInstaller, PySide6 y pyodbc (solo la primera vez tarda).
 if defined BOOT call :bootloader || ( pause & exit /b 1 )
 %VPY% -m pip freeze > versiones_build.txt
 
-set EXTRA=
-if exist fuentes set EXTRA=%EXTRA% --add-data "fuentes;app\fuentes"
-if exist catalogo_bolivia.json set EXTRA=%EXTRA% --add-data "catalogo_bolivia.json;app"
-rem v3.1: reglas por pais del Doctor (editables, se copian solo si no existen)
-if exist reglas_pais.json set EXTRA=%EXTRA% --add-data "reglas_pais.json;app"
+set ARGS_ED=
+for /f "usebackq delims=" %%L in (`%VPY% armar_edicion.py %EDICION% --linea`) do set "ARGS_ED=%%L"
+if "%ARGS_ED%"=="" ( echo No se pudo leer ediciones.json. & pause & exit /b 1 )
 
 rem v3.3: pruebas automaticas antes de armar (saltarlas: Construir exe.bat /sin-pruebas)
 if not defined SINPRUEBAS if exist pruebas\correr_todas.py (
@@ -72,21 +85,15 @@ rem v3.3: la version del .exe sale de VERSION de satcom_dashboard.py (antes qued
 if exist version_exe.py %VPY% version_exe.py || ( echo No se pudo poner la version. & pause & exit /b 1 )
 rem v3.3: el .spec lo regenera PyInstaller en cada construccion con estas opciones; no se edita a mano
 echo [3/5] Armando la carpeta del programa (2 a 5 minutos)...
-%VPY% -m PyInstaller --noconfirm --clean %MODO% --windowed --noupx --name SatcomHerramientas ^
+%VPY% -m PyInstaller --noconfirm --clean %MODO% --windowed --noupx --name %NOMBRE% ^
   --icon satcom.ico --version-file version_satcom.txt ^
   --paths . --exclude-module tkinter ^
-  --hidden-import satcom_dashboard --hidden-import satcom_theme --hidden-import reproceso_comprobantes ^
-  --hidden-import flip_rx --hidden-import doctor_tramas --hidden-import in_a_dto ^
-  --hidden-import reprocesador_tramas --hidden-import rescate_ftp --hidden-import diagnostico_mysatcom --hidden-import pyodbc ^
-  --hidden-import satcom_sesion --hidden-import mapa_buckets --hidden-import diagnostico_sp --hidden-import visor_json --hidden-import estado_documento --hidden-import pulso_centro --hidden-import envio_trama --hidden-import satcom_core --hidden-import conciliador --hidden-import cargar_logs_bd --hidden-import reproceso_web --hidden-import revisor_simphony --hidden-import reenvio_simphony --hidden-import reprocesador_simphony --hidden-import reemision_cr --hidden-import micros_carga --hidden-import pendientes --hidden-import cierre --hidden-import informe_dia --hidden-import seguimiento --hidden-import brujula --hidden-import avisos_ui --hidden-import desofuscar --hidden-import resumen_hoy --hidden-import winreg ^
-  --add-data "satcom_dashboard.py;app" --add-data "satcom_theme.py;app" --add-data "reproceso_comprobantes.py;app" ^
-  --add-data "flip_rx.py;app" --add-data "doctor_tramas.py;app" --add-data "in_a_dto.py;app" ^
-  --add-data "reprocesador_tramas.py;app" --add-data "rescate_ftp.py;app" --add-data "diagnostico_mysatcom.py;app" ^
-  --add-data "satcom_sesion.py;app" --add-data "mapa_buckets.py;app" --add-data "diagnostico_sp.py;app" --add-data "visor_json.py;app" --add-data "estado_documento.py;app" --add-data "pulso_centro.py;app" --add-data "envio_trama.py;app" --add-data "satcom_core.py;app" --add-data "conciliador.py;app" --add-data "cargar_logs_bd.py;app" --add-data "reproceso_web.py;app" --add-data "revisor_simphony.py;app" --add-data "reenvio_simphony.py;app" --add-data "reprocesador_simphony.py;app" --add-data "reemision_cr.py;app" --add-data "micros_carga.py;app" --add-data "pendientes.py;app" --add-data "cierre.py;app" --add-data "informe_dia.py;app" --add-data "seguimiento.py;app" --add-data "brujula.py;app" --add-data "avisos_ui.py;app" --add-data "desofuscar.py;app" --add-data "desofuscador.html;app" --add-data "resumen_hoy.py;app" ^
-  --add-data "satcom.ico;app" %EXTRA% ^
+  %ARGS_ED% ^
   satcom_app.py || ( echo No se pudo armar el programa. Mira los mensajes de arriba. & pause & exit /b 1 )
-set "EXE=dist\SatcomHerramientas\SatcomHerramientas.exe"
-if defined UNICO set "EXE=dist\SatcomHerramientas.exe"
+set "EXE=dist\%NOMBRE%\%NOMBRE%.exe"
+if defined UNICO set "EXE=dist\%NOMBRE%.exe"
+rem v3.6: la edicion queda escrita junto al .exe (ediciones.py la lee de ahi)
+if not defined UNICO > "dist\%NOMBRE%\edicion.txt" echo %EDICION%
 
 echo [4/5] Firma digital (opcional)...
 set HUELLA=
@@ -95,31 +102,16 @@ if "%HUELLA%"=="" echo      Sin firma: no hay firma_huella.txt. Ver "Firma digit
 if not "%HUELLA%"=="" call :firmar
 
 if defined UNICO goto :final_unico
-echo [5/5] Empaquetando y sacando la huella SHA256...
-if exist SatcomHerramientas.zip del /q SatcomHerramientas.zip
-powershell -NoProfile -Command "Compress-Archive -Path 'dist\SatcomHerramientas' -DestinationPath 'SatcomHerramientas.zip'" || ( echo No se pudo crear el .zip. & pause & exit /b 1 )
-call :huella "%EXE%" SatcomHerramientas.exe > SHA256.txt
-call :huella SatcomHerramientas.zip SatcomHerramientas.zip >> SHA256.txt
+echo [5/5] Copiando el .exe unico con su edicion.txt y sacando la huella SHA256...
+if not exist "salida\%NOMBRE%" mkdir "salida\%NOMBRE%"
+copy /y "%EXE%" "salida\%NOMBRE%\%NOMBRE%.exe" >nul || ( echo No se pudo copiar el .exe. Cierralo si esta abierto. & pause & exit /b 1 )
+> "salida\%NOMBRE%\edicion.txt" echo %EDICION%
+call :huella "salida\%NOMBRE%\%NOMBRE%.exe" %NOMBRE%.exe > SHA256_%NOMBRE%.txt
 echo.
-echo Listo:
-echo   %CD%\SatcomHerramientas.zip   ^<- esto es lo que llevas a los otros equipos
-echo   %CD%\SHA256.txt               ^<- huellas para comprobar que el archivo llego igual
-echo En el otro equipo: descomprime el .zip en una carpeta propia (ej. C:\Herramientas) y abre
-echo SatcomHerramientas.exe. No trabajes dentro de "dist": se borra en cada construccion.
-if exist SatcomHerramientas.exe echo Nota: el SatcomHerramientas.exe suelto en esta carpeta es la version anterior; ya no se usa.
-pause
-exit /b 0
-
-:final_unico
-echo [5/5] Copiando el .exe unico y sacando la huella SHA256...
-copy /y "%EXE%" SatcomHerramientas.exe >nul || ( echo No se pudo copiar el .exe. Cierralo si esta abierto. & pause & exit /b 1 )
-if exist SatcomHerramientas.zip del /q SatcomHerramientas.zip
-call :huella SatcomHerramientas.exe SatcomHerramientas.exe > SHA256.txt
-echo.
-echo Listo:
-echo   %CD%\SatcomHerramientas.exe   ^<- este solo archivo es lo que llevas a los otros equipos
-echo   %CD%\SHA256.txt               ^<- huella para comprobar que llego igual
-echo En el otro equipo: ponlo en una carpeta propia (ej. C:\Herramientas) y abrelo. Al lado crea
+echo Listo (edicion %EDICION%):
+echo   %CD%\salida\%NOMBRE%\   ^<- el .exe y edicion.txt: llevalos juntos a los otros equipos
+echo   %CD%\SHA256_%NOMBRE%.txt   ^<- huella para comprobar que llego igual
+echo En el otro equipo: ponlos en una carpeta propia (ej. C:\Herramientas) y abre el .exe. Al lado crea
 echo la carpeta de trabajo con los modulos. No necesita la carpeta _internal.
 pause
 exit /b 0

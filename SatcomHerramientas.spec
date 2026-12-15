@@ -1,12 +1,21 @@
 # -*- mode: python ; coding: utf-8 -*-
 
 
+# 15/12/2026: lo que lleva el programa sale de ediciones.json segun la edicion (SATCOM_EDICION; por defecto escritorio).
+# Archivos de todas las ediciones (referencia; lo que lleva cada una sale de ediciones.json): satcom_app.py satcom_dashboard.py satcom_theme.py satcom_sesion.py satcom_core.py avisos_ui.py visor_json.py ediciones.py ediciones.json estado_documento.py informe_dia.py seguimiento.py resumen_hoy.py cierre.py desofuscar.py consulta_tramas.py reglas_pais.json catalogo_bolivia.json fuentes satcom.ico flip_rx.py mapa_buckets.py reproceso_comprobantes.py doctor_tramas.py in_a_dto.py brujula.py desofuscador.html envio_trama.py reproceso_web.py conciliador.py pendientes.py reprocesador_simphony.py reprocesador_tramas.py rescate_ftp.py reemision_cr.py revisor_simphony.py reenvio_simphony.py diagnostico_mysatcom.py cargar_logs_bd.py pulso_centro.py diagnostico_sp.py micros_carga.py
+import os
+import sys
+sys.path.insert(0, os.path.abspath('.'))
+import armar_edicion
+_EDICION = os.environ.get('SATCOM_EDICION', 'escritorio')
+_datas, _ocultos = armar_edicion.para_spec(_EDICION)
+
 a = Analysis(
     ['satcom_app.py'],
     pathex=['.'],
     binaries=[],
-    datas=[('satcom_dashboard.py', 'app'), ('satcom_theme.py', 'app'), ('reproceso_comprobantes.py', 'app'), ('flip_rx.py', 'app'), ('doctor_tramas.py', 'app'), ('in_a_dto.py', 'app'), ('reprocesador_tramas.py', 'app'), ('rescate_ftp.py', 'app'), ('diagnostico_mysatcom.py', 'app'), ('satcom_sesion.py', 'app'), ('mapa_buckets.py', 'app'), ('diagnostico_sp.py', 'app'), ('visor_json.py', 'app'), ('estado_documento.py', 'app'), ('pulso_centro.py', 'app'), ('envio_trama.py', 'app'), ('satcom_core.py', 'app'), ('conciliador.py', 'app'), ('cargar_logs_bd.py', 'app'), ('reproceso_web.py', 'app'), ('revisor_simphony.py', 'app'), ('reenvio_simphony.py', 'app'), ('reprocesador_simphony.py', 'app'), ('reemision_cr.py', 'app'), ('micros_carga.py', 'app'), ('pendientes.py', 'app'), ('cierre.py', 'app'), ('informe_dia.py', 'app'), ('seguimiento.py', 'app'), ('brujula.py', 'app'), ('avisos_ui.py', 'app'), ('desofuscar.py', 'app'), ('desofuscador.html', 'app'), ('resumen_hoy.py', 'app'), ('satcom.ico', 'app'), ('fuentes', 'app/fuentes'), ('catalogo_bolivia.json', 'app'), ('reglas_pais.json', 'app')],
-    hiddenimports=['satcom_dashboard', 'satcom_theme', 'reproceso_comprobantes', 'flip_rx', 'doctor_tramas', 'in_a_dto', 'reprocesador_tramas', 'rescate_ftp', 'diagnostico_mysatcom', 'pyodbc', 'satcom_sesion', 'mapa_buckets', 'diagnostico_sp', 'visor_json', 'estado_documento', 'pulso_centro', 'envio_trama', 'satcom_core', 'conciliador', 'cargar_logs_bd', 'reproceso_web', 'revisor_simphony', 'reenvio_simphony', 'reprocesador_simphony', 'reemision_cr', 'micros_carga', 'pendientes', 'cierre', 'informe_dia', 'seguimiento', 'brujula', 'avisos_ui', 'desofuscar', 'resumen_hoy', 'winreg'],
+    datas=_datas,
+    hiddenimports=_ocultos,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
@@ -22,7 +31,7 @@ exe = EXE(
     a.binaries,
     a.datas,
     [],
-    name='SatcomHerramientas',
+    name=armar_edicion.nombre_exe(_EDICION),
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
