@@ -160,6 +160,13 @@
    "archivos": [
     "micros_carga.py"
    ]
+  },
+  "recomendador": {
+   "edicion": "escritorio",
+   "archivos": [
+    "recomendador.py",
+    "recomendador_reglas.json"
+   ]
   }
  },
  "apoyo": {

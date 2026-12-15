@@ -1,0 +1,52 @@
+asunto,edicion,esperadas
+Factura no reflejada en Satcom,escritorio,pendientes
+FACTURAS NO VIAJAN DE OPERA A SATCOM,escritorio,pendientes
+Facturas rechazadas,escritorio,brujula|doctor
+NC no migra por consecutivo duplicado,escritorio,doctor|brujula
+Facturas no llegan al portal,escritorio,pendientes
+Comprobantes no migraron anoche,escritorio,pendientes
+Falta la factura del folio de ayer,escritorio,pendientes
+No aparece la factura en mySatcom,escritorio,pendientes
+Facturas quedan en carpeta originales,escritorio,pendientes
+Factura no se envio a Hacienda,escritorio,pendientes|brujula
+Rechazo de la DIAN por regla,escritorio,brujula
+Rechazado por el SRI identificacion invalida,escritorio,brujula|doctor
+Mensaje de error al enviar factura,escritorio,brujula
+Codigo de error en la respuesta,escritorio,brujula
+Nota de credito rechazada,escritorio,doctor|brujula
+El XML tiene diferencias en los totales,escritorio,doctor
+Descuadre en impuestos de la trama,escritorio,doctor
+Error de estructura en el XML,escritorio,doctor
+Numeracion consecutiva ya existe en nuestras bases,escritorio,reemision_cr|doctor
+Consecutivo ya existe en Hacienda,escritorio,reemision_cr
+Reemision de comprobantes de Costa Rica,escritorio,reemision_cr
+Cheque de Simphony no facturo,escritorio,reprocesador_simphony|simphony
+Cheques en NoAuthorized de Simphony,escritorio,reprocesador_simphony
+Simphony cheque con payload vacio,escritorio,reprocesador_simphony|simphony
+Mapeo de tender en Simphony,escritorio,simphony|reprocesador_simphony
+Cheque de Micros no llego a mySatcom,escritorio,micros_carga
+Micros cheque dba.documento sin procesar,escritorio,micros_carga
+Folio de Opera no se facturo,escritorio,rx|pendientes
+Necesito el RX del folio,escritorio,rx
+Bill no 4455 sin respuesta en el log del OFIS,escritorio,rx
+Timeout en el SP del emisor,escritorio,diagnostico_sp
+El SP devuelve vacio consumidor final,escritorio,diagnostico_sp
+Subconsulta falla en spFlip,escritorio,diagnostico_sp
+Bucket mezclado en los cargos,escritorio,buckets
+TrxCode sin grupo,escritorio,buckets
+Error 52 por grupo de impuestos,escritorio,buckets
+Servicio EnvioTrama detenido,escritorio,envio_trama|diagnostico
+Archivos en el FTP no se procesan,escritorio,envio_trama|rescate
+Carpeta Procesados sin movimiento,escritorio,envio_trama
+Servidor caido IIS no responde,escritorio,diagnostico
+API no responde swagger error,escritorio,diagnostico
+RabbitMQ cola acumulada,escritorio,diagnostico
+Rescatar archivos del FTP por fecha,escritorio,rescate
+Trama ofuscada en base64,escritorio,desofuscador
+Reprocesar desde la web de mySatcom,escritorio,reproceso_web
+Bajar el DTO del portal y corregirlo,escritorio,reproceso_web
+Reprocesar la trama desde la base de datos,escritorio,reprocesador
+Reenviar desde log_tramas_flip,escritorio,reprocesador
+Reenviar XML suelto de la carpeta,escritorio,reprocesos
+Consecutivos repetidos y huecos en la numeracion,escritorio,conciliador|doctor
+Saltos de numeracion en facturas,escritorio,conciliador|doctor

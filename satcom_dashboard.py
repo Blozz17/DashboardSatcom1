@@ -276,6 +276,10 @@ try:                                                     # nuevo 15/12/2026: un 
     import reprocesar_opciones as RO
 except ImportError:
     RO = None
+try:                                                     # nuevo 15/12/2026: recomendador (solo Escritorio; en Servidor no existe)
+    import recomendador as RC
+except ImportError:
+    RC = None
 try:                                                     # nuevo v3.10: estado de la última revisión y tramas pegadas
     import resumen_hoy as RH
 except ImportError:
@@ -4017,10 +4021,55 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
                 return self.trama_pegada(texto)
             if ED and re.search(r"<(?:\w+:)?(NumeroDocumento|ClaveAcceso|IdRequerimiento)>", texto):   # nuevo v3.11: XML pegado
                 return self.trama_xml_pegada(texto)
+            if RC and len(re.findall(r"[^\W\d_]{3,}", texto)) >= 6:    # prosa de ticket: antes que «lista de folios»
+                return self.ticket_pegado(texto)
             folios = RH.folios_de(texto) if RH else []
             if len(folios) >= 2:
                 return self.folios_pegados(folios)
+            if RC and (len(texto) > 80 or "\n" in texto.strip()):         # nuevo 15/12/2026: texto de ticket
+                return self.ticket_pegado(texto)
             self.buscar.insert(" ".join(texto.split()))
+
+        def ticket_pegado(self, texto):
+            """Texto de un ticket pegado: sugiere herramientas. No ejecuta nada; el texto no se guarda ni se anota."""
+            ed = _edicion_activa() or "escritorio"
+            try:
+                tipo = SS.tipo_cliente() if SS else ""
+            except Exception:
+                tipo = ""
+            rec = RC.recomendar(texto, tipo, ed)
+            self.ver(0)
+            self.res_tabla.setRowCount(0)
+            self._limpiar(self.res_acciones)
+            por = {m["clave"]: m for m in self.todas()}
+            sugs = [s for s in rec.sugerencias if s.clave in por]
+            otra = rec.datos.get("en_otra_edicion", [])
+            if not sugs:
+                self.res_titulo.setText("Sugerencia: no reconozco el caso con seguridad" + (
+                    " (esto se resuelve en el servidor: " + ", ".join(otra[:2]) + ")" if otra else ""))
+                self.res_titulo.setStyleSheet("color: %s" % T["warn"])
+            else:
+                self.res_titulo.setText("Sugerencia para este texto%s" % ("" if rec.seguro else " (con dudas, revísala)"))
+                self.res_titulo.setStyleSheet("color: %s" % (T["accent"] if rec.seguro else T["warn"]))
+            for sg in sugs:
+                m = por[sg.clave]
+                b = QPushButton("%s\n%s" % (m.get("nombre", sg.clave), sg.motivo), objectName="primario" if sg is sugs[0] else "secundario")
+                b.setToolTip("Abre la herramienta; no envía nada.")
+                b.clicked.connect(lambda _=False, m=m, sg=sg, d=dict(rec.datos): self._abrir_sugerida(m, sg, d))
+                self.res_acciones.addWidget(b)
+            if otra and sugs:
+                self.res_acciones.addWidget(QLabel("También se resuelve en el servidor: " + ", ".join(otra[:3])))
+            self._mostrar_insp(2)
+            anotar(self.carpeta, "sugerencia", "texto de ticket: %s" % (", ".join(s.clave for s in sugs) or "ninguna"))
+
+        def _abrir_sugerida(self, m, sg, datos):
+            args = RC.abrir_con_datos(sg.clave, datos)
+            copiar = RC.para_portapapeles(sg.clave, datos)
+            if copiar:
+                QApplication.clipboard().setText(copiar)
+                self.decir("Copié «%s» para pegarlo en la herramienta." % copiar, 6000)
+            anotar(self.carpeta, "sugerencia", "sugerencia %s, abrió %s" % (sg.clave, m["clave"]))
+            self.abrir(m, False, args or None)
 
         def trama_xml_pegada(self, texto):                            # nuevo v3.11 (03/12)
             """Requerimiento / DTO pegado en el buscador: dice en qué estado está ese documento en la plataforma."""
