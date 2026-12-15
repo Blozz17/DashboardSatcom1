@@ -102,6 +102,19 @@ if "%HUELLA%"=="" echo      Sin firma: no hay firma_huella.txt. Ver "Firma digit
 if not "%HUELLA%"=="" call :firmar
 
 if defined UNICO goto :final_unico
+echo [5/5] Empaquetando la carpeta y sacando la huella SHA256...
+if exist %NOMBRE%.zip del /q %NOMBRE%.zip
+powershell -NoProfile -Command "Compress-Archive -Path 'dist\%NOMBRE%' -DestinationPath '%NOMBRE%.zip'" || ( echo No se pudo crear el .zip. & pause & exit /b 1 )
+call :huella "%EXE%" %NOMBRE%.exe > SHA256_%NOMBRE%.txt
+call :huella %NOMBRE%.zip %NOMBRE%.zip >> SHA256_%NOMBRE%.txt
+echo.
+echo Listo (edicion %EDICION%):
+echo   %CD%\%NOMBRE%.zip   ^<- esto es lo que llevas a los otros equipos
+echo   %CD%\SHA256_%NOMBRE%.txt   ^<- huellas para comprobar que el archivo llego igual
+pause
+exit /b 0
+
+:final_unico
 echo [5/5] Copiando el .exe unico con su edicion.txt y sacando la huella SHA256...
 if not exist "salida\%NOMBRE%" mkdir "salida\%NOMBRE%"
 copy /y "%EXE%" "salida\%NOMBRE%\%NOMBRE%.exe" >nul || ( echo No se pudo copiar el .exe. Cierralo si esta abierto. & pause & exit /b 1 )
