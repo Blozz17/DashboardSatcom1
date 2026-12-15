@@ -280,6 +280,10 @@ try:                                                     # nuevo 15/12/2026: rec
     import recomendador as RC
 except ImportError:
     RC = None
+try:                                                     # nuevo 15/12/2026: ticket de Zoho Desk por número (solo lectura)
+    import zoho_desk as ZD
+except ImportError:
+    ZD = None
 try:                                                     # nuevo v3.10: estado de la última revisión y tramas pegadas
     import resumen_hoy as RH
 except ImportError:
@@ -4030,6 +4034,38 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
                 return self.ticket_pegado(texto)
             self.buscar.insert(" ".join(texto.split()))
 
+        def ticket_zoho(self, numero, ed=None, dialogo=True):
+            """«#12345» en el buscador: trae el ticket de Zoho Desk (solo lectura) y sugiere herramientas.
+            Si no hay token guardado lo pide una vez (se cifra con DPAPI; nunca va a archivos ni a la bitácora)."""
+            import satcom_core as SC
+            from PySide6.QtWidgets import QInputDialog, QLineEdit
+            try:
+                if not SC.leer_secreto(ZD.SECRETO_TOKEN):
+                    if not dialogo:
+                        return False
+                    tok, ok = QInputDialog.getText(self, "Zoho Desk", "Token de solo lectura (Self Client). Se guarda cifrado en este equipo:",
+                                                   QLineEdit.EchoMode.Password)
+                    if not ok or not tok.strip():
+                        return True
+                    org, ok = QInputDialog.getText(self, "Zoho Desk", "ID de la organización (orgId):")
+                    if not ok or not org.strip():
+                        return True
+                    SC.guardar_secreto(ZD.SECRETO_TOKEN, tok.strip())
+                    SC.guardar_secreto(ZD.SECRETO_ORG, org.strip())
+                t = ZD.leer_ticket(numero)
+            except NotImplementedError:
+                self.aviso.mostrar("Zoho Desk solo funciona en Windows.", "warn", 6000)
+                return True
+            except ZD.ErrorZoho as ex:
+                self.aviso.mostrar(str(ex), "bad", 8000)
+                return True
+            self.buscar.blockSignals(True)
+            self.buscar.clear()
+            self.buscar.blockSignals(False)
+            anotar(self.carpeta, "zoho", "ticket %s leído (solo lectura)" % numero)
+            self.ticket_pegado(t["asunto"] + "\n" + t["primer_mensaje"])
+            return True
+
         def ticket_pegado(self, texto):
             """Texto de un ticket pegado: sugiere herramientas. No ejecuta nada; el texto no se guarda ni se anota."""
             ed = _edicion_activa() or "escritorio"
@@ -4426,6 +4462,8 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
         # ── buscador global ──────────────────────────────────────────────
         def buscar_global(self, aguja):
             aguja = (aguja or "").strip()
+            if ZD and RC and aguja.startswith("#") and ZD.numero_de_ticket(aguja):   # nuevo 15/12/2026: «#12345» = ticket de Zoho
+                return self.ticket_zoho(ZD.numero_de_ticket(aguja))
             if RH and len(aguja) > 60 and RH.parece_trama(aguja):    # nuevo v3.10
                 return self.trama_pegada(aguja)
             if aguja == getattr(self, "_folios_txt", None):             # la lista recortada que se ve en la caja

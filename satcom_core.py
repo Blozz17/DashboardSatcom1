@@ -512,3 +512,61 @@ def conectar_dsn(dsn, usuario="", clave="", autocommit=False):
     if str(usuario or "").strip():
         partes += ["UID=%s" % usuario, "PWD={%s}" % str(clave or "").replace("}", "}}")]
     return pyodbc.connect(";".join(partes) + ";", autocommit=autocommit, timeout=10)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# nuevo 15/12/2026: secretos cifrados con DPAPI (solo sirven en este usuario de Windows y este equipo).
+# Nunca se escribe el valor en claro; fuera de Windows no hay almacén seguro y se lanza NotImplementedError.
+def _dpapi(datos, cifrar):
+    import ctypes
+    from ctypes import wintypes
+
+    class BLOB(ctypes.Structure):
+        _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
+    buf = ctypes.create_string_buffer(datos, len(datos))
+    entrada = BLOB(len(datos), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char)))
+    salida = BLOB()
+    fn = ctypes.windll.crypt32.CryptProtectData if cifrar else ctypes.windll.crypt32.CryptUnprotectData
+    if not fn(ctypes.byref(entrada), None, None, None, None, 0x01, ctypes.byref(salida)):
+        raise OSError("DPAPI no pudo procesar el secreto")
+    try:
+        return ctypes.string_at(salida.pbData, salida.cbData)
+    finally:
+        ctypes.windll.kernel32.LocalFree(salida.pbData)
+
+
+def _ruta_secreto(nombre):
+    if not re.fullmatch(r"[A-Za-z0-9_\-]{1,60}", str(nombre or "")):
+        raise ValueError("nombre de secreto no valido")
+    base = os.environ.get("SATCOM_DATOS", "")                    # la carpeta de datos de la sesion (portable) si existe
+    if not (base and os.path.isdir(base)):
+        base = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"), "SatcomLa")
+    return os.path.join(base, "secretos", nombre + ".dpapi")
+
+
+def guardar_secreto(nombre, valor):
+    """Guarda `valor` cifrado con DPAPI. Valor vacio = borra el secreto."""
+    if not __import__("sys").platform.startswith("win"):
+        raise NotImplementedError("Los secretos solo se guardan en Windows (DPAPI)")
+    ruta_ = _ruta_secreto(nombre)
+    if not valor:
+        try:
+            os.remove(ruta_)
+        except OSError:
+            pass
+        return
+    os.makedirs(os.path.dirname(ruta_), exist_ok=True)
+    with open(ruta_, "wb") as f:
+        f.write(_dpapi(str(valor).encode("utf-8"), True))
+
+
+def leer_secreto(nombre):
+    """El secreto guardado, o '' si no hay (o no se puede descifrar: otro usuario/equipo)."""
+    if not __import__("sys").platform.startswith("win"):
+        raise NotImplementedError("Los secretos solo se guardan en Windows (DPAPI)")
+    ruta_ = _ruta_secreto(nombre)
+    try:
+        with open(ruta_, "rb") as f:
+            return _dpapi(f.read(), False).decode("utf-8")
+    except (OSError, UnicodeDecodeError):
+        return ""

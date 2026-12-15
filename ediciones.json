@@ -165,7 +165,8 @@
    "edicion": "escritorio",
    "archivos": [
     "recomendador.py",
-    "recomendador_reglas.json"
+    "recomendador_reglas.json",
+    "zoho_desk.py"
    ]
   }
  },
