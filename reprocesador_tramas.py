@@ -6093,6 +6093,7 @@ class Ventana(QMainWindow):
                               None, ("Desofuscar tramas...", self.abrir_pegar_tramas),
                               ("Editor JSON en pantalla completa\tF11", self.abrir_editor_completo),
                               ("Kit remoto (sin pasar archivos)...\tCtrl+R", self.kit_remoto),
+                              ("Costa Rica: reemisión con consecutivo nuevo...", self.costa_rica),
                               ("Traer tramas desde el API...\tCtrl+T", self.consultar_api)))
         menu("Ayuda", (("Cómo se usa (paso a paso)", self.ayuda_pasos), ("Acerca de...", self.acerca_de)))
 
@@ -6572,6 +6573,14 @@ class Ventana(QMainWindow):
         self.s["tema"] = "oscuro" if self.tema is OSCURO else "claro"
         guardar_settings(self.s)
         self.aplicar_tema()
+
+    def costa_rica(self):                          # nuevo 15/12/2026: pestaña «Costa Rica»
+        d = getattr(self, "_cr", None)
+        if d is not None and d.isVisible():
+            d.raise_()
+            d.activateWindow()
+            return
+        self._cr = DialogoCostaRica(self)
 
     def kit_remoto(self):
         d = getattr(self, "_kit", None)
@@ -9142,6 +9151,194 @@ class _VentanaEditor(Dialogo):
         if not self._cerrando:
             self.app.cerrar_editor_completo()
         super().closeEvent(e)
+
+
+
+# ======================================================================= modo Costa Rica (15/12/2026)
+# Pestaña delgada: la lógica es la de reemisión CR (cr_reemision_nucleo.py); aquí solo se ordena el paso a paso.
+# Ensayo por defecto; el avance real exige escribir la palabra AVANZAR. Reemisión CR (tarjeta aparte) sigue existiendo.
+PALABRA_AVANZAR = "AVANZAR"
+
+
+class ModoCR:
+    """Paso a paso de la reemisión de Costa Rica, sin ventana (la ventana solo lo llama)."""
+
+    def __init__(self, nucleo=None):
+        if nucleo is None:
+            import cr_reemision_nucleo as nucleo
+        self.N = nucleo
+        self.comps, self.plan, self.raiz_dtos = [], None, None
+
+    def cargar_excel(self, ruta):
+        """Lee y revisa el Excel. Devuelve el informe (filas dañadas o repetidas quedan fuera del plan)."""
+        self.comps, self.plan = self.N.leer_excel(ruta), None
+        return self.N.informe_excel(self.comps)
+
+    def series(self):
+        return list(self.N.series(self.comps))
+
+    def ver_plan(self, siguientes=None, cn=None):
+        """El plan con los consecutivos nuevos. 'siguientes' = {'001-00010-01': 18400}; con 'cn' los lee de la BD (solo lectura)."""
+        if not self.comps:
+            raise ValueError("Primero carga el Excel.")
+        sig = dict(siguientes or {})
+        extra = []
+        if cn is not None:
+            leidos, extra = self.N.leer_siguientes_sec(cn, self.series())
+            for serie, d in leidos.items():
+                sig.setdefault(serie, d["siguiente"])
+        self.plan = self.N.planear(self.comps, sig, registro=self.N.ruta_registro())
+        self.plan["errores"] = list(self.plan["errores"]) + list(extra)
+        return self.N.resumen(self.plan)
+
+    def armar_dtos(self, carpeta_dtos, salida):
+        """DTO de la reemisión en lotes de 10 (producción y testing). No envía nada."""
+        if not self.plan or self.plan["errores"] or self.plan["faltan"]:
+            raise ValueError("El plan tiene errores o series sin siguiente libre.")
+        r = self.N.preparar_dtos(self.plan, carpeta_dtos, salida, testing=self.N.cargar_testing())
+        self.raiz_dtos = r["raiz"]
+        return r
+
+    def avanzar(self, cn, palabra="", real=False):
+        """Ensayo (ROLLBACK) por defecto. El avance real solo si real=True y la palabra escrita es AVANZAR:
+        sin ella no se toca la BD (ni se abre cursor)."""
+        if not self.plan:
+            raise ValueError("Primero mira el plan.")
+        if real and str(palabra).strip() != PALABRA_AVANZAR:
+            raise PermissionError("Para avanzar de verdad escribe %s." % PALABRA_AVANZAR)
+        hechos = self.N.avanzar_secuenciales(cn, self.plan, ensayo=not real)
+        if real:
+            self.N.registrar(self.N.ruta_registro(), self.plan, "avance", "desde el Reprocesador de tramas")
+        return hechos
+
+    def sql_avance(self):
+        if not self.plan:
+            raise ValueError("Primero mira el plan.")
+        return self.N.sql_avance(self.plan)
+
+
+def leer_siguientes_texto(texto):
+    """'001-00010-01=18400' por línea -> dict. ValueError con el formato esperado."""
+    out = {}
+    for linea in str(texto or "").splitlines():
+        if not linea.strip():
+            continue
+        m = re.fullmatch(r"\s*(\d{3}-\d{5}-\d{2})\s*=\s*(\d+)\s*", linea)
+        if not m:
+            raise ValueError("Cada línea va así: 001-00010-01=18400 (sucursal-terminal-tipo=siguiente libre)")
+        out[m.group(1)] = int(m.group(2))
+    return out
+
+
+class DialogoCostaRica(Dialogo):
+    """Pestaña «Costa Rica»: Excel -> plan -> DTO en lotes -> avance de secuenciales (ensayo y palabra escrita)."""
+
+    def __init__(self, ventana):
+        super().__init__(ventana, "Costa Rica: reemisión con consecutivo nuevo",
+                         "Hacienda no reutiliza consecutivos: cada rechazado sale con número nuevo. Ensayo primero; "
+                         "el avance real pide escribir AVANZAR.", modal=False)
+        self.v = ventana
+        self.modo = ModoCR()
+        self.resize(900, 640)
+        self.e_excel = QLineEdit(placeholderText="Excel del cliente (.xlsx o .csv)")
+        self.lay.addLayout(fila(self.e_excel, boton("Elegir...", "secundario", self._elegir_excel),
+                                boton("Revisar", "primario", self._revisar)))
+        self.e_sig = QPlainTextEdit(placeholderText="Siguiente libre por serie, una por línea (001-00010-01=18400). "
+                                                    "Si estás conectado a la BD se leen solos.")
+        self.e_sig.setFixedHeight(70)
+        self.lay.addWidget(self.e_sig)
+        self.lay.addLayout(fila(boton("Ver plan", "primario", self._plan),
+                                boton("Copiar SQL de avance", "secundario", self._sql)))
+        self.e_dtos = QLineEdit(placeholderText="Carpeta con los Comprobante_<IdReq>.xml bajados de mySatcom")
+        self.lay.addLayout(fila(self.e_dtos, boton("Elegir...", "secundario", self._elegir_dtos),
+                                boton("Armar DTO en lotes de 10", "primario", self._dtos)))
+        self.e_palabra = QLineEdit(placeholderText="Escribe AVANZAR para habilitar el avance real")
+        self.b_ens = boton("Ensayo del avance", "secundario", lambda: self._avanzar(False))
+        self.b_real = boton("Avanzar de verdad", "primario", lambda: self._avanzar(True))
+        self.b_real.setEnabled(False)
+        self.e_palabra.textChanged.connect(lambda t: self.b_real.setEnabled(t.strip() == PALABRA_AVANZAR))
+        self.lay.addLayout(fila(self.b_ens, self.e_palabra, self.b_real))
+        self.salida = QPlainTextEdit()
+        self.salida.setReadOnly(True)
+        self.lay.addWidget(self.salida, 1)
+        self.cerrar_pie()
+        self.pie.addStretch(1)
+        self.pie.addWidget(boton("Cerrar", "secundario", self.close))
+        self.show()
+
+    def _decir(self, t):
+        self.salida.setPlainText(t)
+
+    def _elegir_excel(self):
+        r, _ = QFileDialog.getOpenFileName(self, "Excel del cliente", "", "Excel o CSV (*.xlsx *.xlsm *.csv);;Todos (*)")
+        if r:
+            self.e_excel.setText(r)
+            self._revisar()
+
+    def _elegir_dtos(self):
+        r = QFileDialog.getExistingDirectory(self, "Carpeta de DTO")
+        if r:
+            self.e_dtos.setText(r)
+
+    def _revisar(self):
+        try:
+            self._decir(self.modo.cargar_excel(self.e_excel.text().strip().strip('"')))
+        except Exception as ex:
+            self._decir("No se pudo leer el Excel: %s" % ex)
+
+    def _conexion(self):
+        c = getattr(self.v, "conn", None)
+        if not c:
+            return None
+        import cr_reemision_nucleo as N
+        return N.conectar_sec(dict(c, base="fiscalDB"))
+
+    def _plan(self):
+        try:
+            sig = leer_siguientes_texto(self.e_sig.toPlainText())
+            cn = None
+            if not sig:
+                cn = self._conexion()
+                if cn is None:
+                    return self._decir("Escribe el siguiente libre de cada serie o conéctate a la BD de fiscalDB.")
+            try:
+                self._decir(self.modo.ver_plan(sig, cn))
+            finally:
+                if cn is not None:
+                    cn.close()
+        except Exception as ex:
+            self._decir("No se pudo armar el plan: %s" % ex)
+
+    def _sql(self):
+        try:
+            QApplication.clipboard().setText(self.modo.sql_avance())
+            self._decir("SQL copiado. Revísalo y córrelo tú en SSMS.")
+        except Exception as ex:
+            self._decir(str(ex))
+
+    def _dtos(self):
+        try:
+            carpeta = self.e_dtos.text().strip().strip('"')
+            base = os.path.dirname(self.e_excel.text().strip()) or carpeta
+            r = self.modo.armar_dtos(carpeta, base)
+            self._decir("Listos %d, para revisar %d, sin DTO %d.\n%s\nNo se envió nada: sube las carpetas a testing y luego a "
+                        "producción desde la web." % (len(r["listos"]), len(r["revisar"]), len(r["sin_dto"]), r["raiz"]))
+        except Exception as ex:
+            self._decir("No se pudieron armar los DTO: %s" % ex)
+
+    def _avanzar(self, real):
+        try:
+            cn = self._conexion()
+            if cn is None:
+                return self._decir("Conéctate a la BD (fiscalDB) o usa «Copiar SQL de avance».")
+            try:
+                hechos = self.modo.avanzar(cn, self.e_palabra.text(), real)
+            finally:
+                cn.close()
+            self._decir(("AVANZADO\n" if real else "ENSAYO (no se cambió nada)\n") + "\n".join(
+                "%s: %d -> %d (%d)" % (h["serie"][1:], h["antes"], h["despues"], h["cantidad"]) for h in hechos))
+        except Exception as ex:
+            self._decir("No se avanzó nada: %s" % ex)
 
 
 def main():
