@@ -358,9 +358,48 @@ def descubrir(probar=True, servicios=None):
 
 
 def guardar_perfil(p):
+    p = dict(p)
+    if "tipo_cliente" not in p:                  # un descubrimiento nuevo no borra lo que Julian eligio
+        previo = tipo_cliente()
+        if previo:
+            p["tipo_cliente"] = previo
     with open(ruta(PERFIL), "w", encoding="utf-8") as f:
         json.dump(p, f, ensure_ascii=False, indent=2)
     return ruta(PERFIL)
+
+
+TIPOS_CLIENTE = ("hosting", "inhouse")
+
+
+def tipo_cliente(perfil_=None):
+    """'hosting', 'inhouse' o '' (sin definir). Nunca lanza: archivo ausente o danado = ''."""
+    try:
+        d = perfil_ if perfil_ is not None else perfil()
+        v = str((d or {}).get("tipo_cliente") or "").strip().lower()
+    except Exception:
+        return ""
+    return v if v in TIPOS_CLIENTE else ""
+
+
+def fijar_tipo_cliente(valor, ruta_=None):
+    """Guarda hosting / inhouse (o '' para quitarlo) en perfil_sesion.json, sin tocar lo demas. Sin claves."""
+    v = str(valor or "").strip().lower()
+    if v and v not in TIPOS_CLIENTE:
+        raise ValueError("tipo de cliente debe ser 'hosting' o 'inhouse'")
+    destino = ruta_ or ruta(PERFIL)
+    try:
+        with open(destino, encoding="utf-8") as f:
+            d = json.load(f)
+        if not isinstance(d, dict):
+            d = {}
+    except (OSError, ValueError):
+        d = {}
+    if v:
+        d["tipo_cliente"] = v
+    else:
+        d.pop("tipo_cliente", None)
+    with open(destino, "w", encoding="utf-8") as f:
+        json.dump(d, f, ensure_ascii=False, indent=2)
 
 
 def perfil():

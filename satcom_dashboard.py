@@ -2529,12 +2529,19 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
                 self.b_candado.setToolTip("Clic para cambiarlo. Con el candado puesto ningún módulo envía al API ni cambia secuenciales")
                 self.b_candado.clicked.connect(self.alternar_candado)
                 chips.addWidget(self.b_candado)
+                self.b_tipo = QPushButton("", objectName="chip")             # nuevo 15/12/2026: hosting / in-house
+                self.b_tipo.setCursor(Qt.CursorShape.PointingHandCursor)
+                self.b_tipo.setToolTip("Tipo de cliente: Hosting (ves sus comprobantes desde tu PC) o In-house "
+                                       "(se trabaja en su servidor). Ordena las opciones de «Reprocesar»")
+                self.b_tipo.clicked.connect(self.menu_tipo_cliente)
+                chips.addWidget(self.b_tipo)
+                self._pintar_tipo_cliente()
             self.b_ajustes = QPushButton("Ajustes", objectName="chip")
             self.b_ajustes.setCursor(Qt.CursorShape.PointingHandCursor)
             self.b_ajustes.setToolTip("Carpeta, recargar, tema, animación, perfil")
             self.b_ajustes.clicked.connect(self.menu_ajustes)
             chips.addWidget(self.b_ajustes)
-            for b in ([self.b_incidente, self.b_candado] if SS else []) + [self.b_ajustes]:
+            for b in ([self.b_incidente, self.b_candado, self.b_tipo] if SS else []) + [self.b_ajustes]:
                 b.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
             self.titulo.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
             self.subtitulo.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
@@ -3335,6 +3342,28 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
             self.b_candado.hide()                                      # v3.12: lo dice la franja de abajo (clic igual)
             self._pintar_franja_envios(lectura)
             self._pintar_caso()
+
+        def _pintar_tipo_cliente(self):                              # nuevo 15/12/2026
+            t = SS.tipo_cliente() if SS else ""
+            self.b_tipo.setText("Cliente: %s" % {"hosting": "Hosting", "inhouse": "In-house"}.get(t, "sin definir"))
+
+        def menu_tipo_cliente(self):
+            from PySide6.QtGui import QCursor
+            from PySide6.QtWidgets import QMenu
+            m = QMenu(self)
+            actual = SS.tipo_cliente()
+            for valor, texto in (("", "Sin definir"), ("hosting", "Hosting"), ("inhouse", "In-house")):
+                a = m.addAction(("● " if valor == actual else "   ") + texto)
+                a.triggered.connect(lambda _=False, v=valor: self._fijar_tipo_cliente(v))
+            m.exec(QCursor.pos())
+
+        def _fijar_tipo_cliente(self, valor):
+            try:
+                SS.fijar_tipo_cliente(valor)
+            except (OSError, ValueError) as ex:
+                return self.aviso.mostrar("No se pudo guardar el tipo de cliente: %s" % ex, "bad", 6000)
+            self._pintar_tipo_cliente()
+            self.decir("Tipo de cliente: %s." % ({"hosting": "Hosting", "inhouse": "In-house"}.get(valor, "sin definir")))
 
         def _pintar_franja_envios(self, lectura):                    # nuevo v3.12 (03/12): «Envíos sí» era un chip gris
             f = getattr(self, "franja_envios", None)
