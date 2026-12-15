@@ -272,6 +272,10 @@ try:                                                     # nuevo v3.1: sesión c
 except ImportError:
     SS = None
 
+try:                                                     # nuevo 15/12/2026: un solo «Reprocesar» por sistema
+    import reprocesar_opciones as RO
+except ImportError:
+    RO = None
 try:                                                     # nuevo v3.10: estado de la última revisión y tramas pegadas
     import resumen_hoy as RH
 except ImportError:
@@ -3707,6 +3711,35 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
             elif not primera:
                 self.decir("Módulos recargados.")
 
+        def _vista_sistema(self, sistema):                              # nuevo 15/12/2026: Reprocesar agrupado
+            lista = de_sistema(self.todas(), sistema)
+            if RO is None:
+                return lista
+            tipo = SS.tipo_cliente() if SS else ""
+            return RO.de_sistema_vista(lista, _edicion_activa() or "", tipo)
+
+        def dialogo_reprocesar(self, tarjeta):
+            """Pregunta mínima: de dónde vienen los comprobantes. Abre la herramienta elegida (nada se envía aquí)."""
+            from PySide6.QtWidgets import QDialog
+            por = {m["clave"]: m for m in self.todas()}
+            d = QDialog(self)
+            d.setWindowTitle("Reprocesar")
+            v = QVBoxLayout(d)
+            v.addWidget(QLabel("¿De dónde vienen los comprobantes?", objectName="seccion"))
+            for o in tarjeta.get("opciones", []):
+                m = por.get(o["clave"])
+                if not m:
+                    continue
+                b = QPushButton("%s\n%s" % (o["titulo"], o["pregunta"]), objectName="herramienta")
+                b.setCursor(Qt.CursorShape.PointingHandCursor)
+                b.setMinimumWidth(460)
+                b.clicked.connect(lambda _=False, m=m: (d.accept(), self.abrir(m, False)))
+                v.addWidget(b)
+            c = QPushButton("Cancelar", objectName="secundario")
+            c.clicked.connect(d.reject)
+            v.addWidget(c)
+            d.exec()
+
         def todas(self):                                               # v3.11: todas las herramientas, en orden
             return list(getattr(self, "_todos", []))
 
@@ -3727,7 +3760,7 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
                 self.ver(0)
             lay = self.vista_sis_lay
             self._limpiar(lay)
-            lista = de_sistema(self.todas(), sistema)
+            lista = self._vista_sistema(sistema)
             cab = QHBoxLayout()
             volver = QPushButton("←  Inicio", objectName="secundario")
             volver.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -4742,6 +4775,8 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
                 return self.ir_inicio()
             if m.get("especial") == "sistema":                       # v3.11
                 return self.abrir_sistema(m["sistema"])
+            if m.get("especial") == "reprocesar":                    # nuevo 15/12/2026
+                return self.dialogo_reprocesar(m)
             if not m.get("ruta"):
                 return self.elegir_archivo(m)
             if m.get("especial") == "html":                          # nuevo v3.10: el Desofuscador va en el navegador
@@ -4801,8 +4836,10 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
         def menu(self, m, pos):
             if m.get("especial") == "mas":                           # v3.11: lleva al inicio
                 return self.ir_inicio()
+            if m.get("especial") == "reprocesar":
+                return self.dialogo_reprocesar(m)
             if m.get("especial") == "sistema":                       # v3.11: clic derecho = sus herramientas en un menú
-                return self.menu_mas(pos, de_sistema(self.todas(), m["sistema"]))
+                return self.menu_mas(pos, self._vista_sistema(m["sistema"]))
             menu = QMenu(self)
             acciones = [("Abrir", lambda: self.abrir(m, False)),
                         ("Abrir con consola (ver errores en vivo)", lambda: self.abrir(m, True)), None,

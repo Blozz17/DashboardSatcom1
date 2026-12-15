@@ -17,6 +17,7 @@
   "cierre.py",
   "desofuscar.py",
   "consulta_tramas.py",
+  "reprocesar_opciones.py",
   "reglas_pais.json",
   "catalogo_bolivia.json",
   "fuentes",
