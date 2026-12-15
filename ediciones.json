@@ -18,6 +18,7 @@
   "desofuscar.py",
   "consulta_tramas.py",
   "reprocesar_opciones.py",
+  "cr_reemision_nucleo.py",
   "reglas_pais.json",
   "catalogo_bolivia.json",
   "fuentes",

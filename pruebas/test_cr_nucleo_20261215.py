@@ -158,5 +158,19 @@ class Secuenciales(unittest.TestCase):
         self.assertIn("Secuencia = 18999", sql)
 
 
+class Extraccion(unittest.TestCase):
+    def test_reemision_cr_reexpone_el_nucleo(self):
+        import cr_reemision_nucleo as N
+        for nombre in ("leer_excel", "revisar", "planear", "armar_clave", "armar_numero", "dto_reemision", "preparar_dtos",
+                       "avanzar_secuenciales", "sql_avance", "ErrorSecuencial", "Comprobante"):
+            self.assertIs(getattr(R, nombre), getattr(N, nombre), nombre)
+        self.assertEqual(R.VERSION, "1.5")
+
+    def test_el_nucleo_no_importa_qt(self):
+        raiz = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(os.path.join(raiz, "cr_reemision_nucleo.py"), encoding="utf-8") as f:
+            self.assertNotIn("import PySide6", f.read())
+
+
 if __name__ == "__main__":
     unittest.main()
