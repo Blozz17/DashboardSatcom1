@@ -2661,6 +2661,10 @@ def gui(iniciales=None, tol=0.01, ejecutar=True, modo="rx"):
                          "Se desofusca aquí, sin conectarse a la BD")
             b.clicked.connect(self.cargar_tramas)
             col.addWidget(b)
+            b = QPushButton("Consulta SQL de tramas...", objectName="secundario")   # nuevo v1.28
+            b.setToolTip("Pega una lista de comprobantes y arma el SQL (solo lectura) que trae las tramas desofuscadas")
+            b.clicked.connect(self.consulta_sql_tramas)
+            col.addWidget(b)
 
             col.addSpacing(16)
             col.addWidget(QLabel("Folio seleccionado", objectName="seccion"))
@@ -3033,6 +3037,66 @@ def gui(iniciales=None, tol=0.01, ejecutar=True, modo="rx"):
                                                "(Base64 con GZip del JSON del RX).")
             self.ed_log.setText("Trama pegada")
             self._mostrar(txs, [], "Trama pegada" if len(txs) == 1 else "Tramas pegadas")
+
+        def consulta_sql_tramas(self):                       # nuevo: generador de consulta de tramas
+            import consulta_tramas
+            from PySide6.QtWidgets import QComboBox, QDialog, QHBoxLayout, QPlainTextEdit, QVBoxLayout
+            d = QDialog(self)
+            d.setWindowTitle("Consulta SQL de tramas desofuscadas")
+            d.resize(760, 560)
+            v = QVBoxLayout(d)
+            nota = QLabel("Pega los números de comprobante (con o sin prefijo; separados por salto de línea, coma o punto y coma). "
+                          "Se arma un SQL de solo lectura para SSMS. No se conecta a ninguna BD.")
+            nota.setWordWrap(True)
+            v.addWidget(nota)
+            entrada = QPlainTextEdit()
+            entrada.setPlaceholderText("JWH174025\nJWH174030\n...")
+            v.addWidget(entrada, 1)
+            fila = QHBoxLayout()
+            modo = QComboBox()
+            modo.addItem("Flexible (por el final del número)", "flexible")
+            modo.addItem("Exacto", "exacto")
+            ultimo = QCheckBox("Solo el último intento de cada uno")
+            fila.addWidget(modo)
+            fila.addWidget(ultimo)
+            fila.addStretch(1)
+            v.addLayout(fila)
+            estado = QLabel("", objectName="suave")
+            v.addWidget(estado)
+            salida = QPlainTextEdit()
+            salida.setReadOnly(True)
+            v.addWidget(salida, 2)
+            fila2 = QHBoxLayout()
+            b_arm = QPushButton("Armar consulta")
+            b_cop = QPushButton("Copiar", objectName="secundario")
+            b_cer = QPushButton("Cerrar", objectName="secundario")
+            for x in (b_arm, b_cop, b_cer):
+                fila2.addWidget(x)
+            v.addLayout(fila2)
+
+            def armar():
+                nums = consulta_tramas.leer_lista(entrada.toPlainText())
+                if not nums:
+                    estado.setText("Pega al menos un número.")
+                    salida.setPlainText("")
+                    return
+                salida.setPlainText(consulta_tramas.armar_consulta(
+                    nums, modo=modo.currentData(), ultimo_intento=ultimo.isChecked()))
+                cortos = [n for n in nums if modo.currentData() == "flexible"
+                          and len(consulta_tramas.nucleo(n)) <= consulta_tramas.CORTO_MAX]
+                estado.setText("%d número(s)." % len(nums)
+                               + ("  Aviso: %d muy corto(s), pueden coincidir con muchas filas." % len(cortos) if cortos else ""))
+
+            def copiar():
+                if not salida.toPlainText():
+                    armar()
+                QApplication.clipboard().setText(salida.toPlainText())
+                estado.setText("Copiado. Pégalo en SSMS (SQL Server 2016 o superior).")
+            b_arm.clicked.connect(armar)
+            b_cop.clicked.connect(copiar)
+            b_cer.clicked.connect(d.accept)
+            entrada.setFocus()
+            d.exec()
 
         def cargar(self, rutas):
             rutas = [r.strip().strip('"') for r in rutas if r and r.strip()]
