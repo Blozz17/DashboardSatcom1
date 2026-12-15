@@ -1197,9 +1197,18 @@ def veredicto_simphony(fila):
     return MARCA_ESPERA, MARCA_ESPERA
 
 
+def _reproceso_web():
+    """Reproceso web solo existe en la edicion Escritorio: aqui se pide con aviso claro si falta."""
+    try:
+        import reproceso_web
+    except ImportError:
+        raise RuntimeError("Esta funcion usa Reproceso web, que viene en la edicion Escritorio.")
+    return reproceso_web
+
+
 def detectar_web(base, usuario, clave, emisor, pais, desde, hasta, log=print):
     """No autorizados de la web de mySatcom (Reproceso web). Devuelve (pendientes, cliente)."""
-    import reproceso_web as RW
+    RW = _reproceso_web()
     receta, _ = RW.receta_para(base)
     cli = RW.ClienteWeb(receta)
     log("Entrando a %s…" % base)
@@ -1413,7 +1422,7 @@ def aplicar(conn, cli, pendientes, sec, log=print, cliente_web=None, carpeta="",
         if not cliente_web:
             res[_llave(p)] = "NO ENVIADO: sin sesión en la web"
             continue
-        import reproceso_web as RW
+        RW = _reproceso_web()
         hoy = datetime.now().date()
         try:
             r = RW.procesar_pedido(cliente_web, p["pedido"], carpeta or ".", hoy - timedelta(days=45), hoy,
@@ -1666,7 +1675,7 @@ def gui(ejecutar=True, folios=None, dias=None):
             gw.setContentsMargins(0, 0, 0, 0)
             self.c_srv = QComboBox()
             try:
-                import reproceso_web as RW
+                RW = _reproceso_web()
                 for n, b in RW.servidores().items():
                     self.c_srv.addItem(n, b)
             except Exception:

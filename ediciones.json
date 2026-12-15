@@ -1,0 +1,173 @@
+{
+ "version": 1,
+ "comunes": [
+  "satcom_app.py",
+  "satcom_dashboard.py",
+  "satcom_theme.py",
+  "satcom_sesion.py",
+  "satcom_core.py",
+  "avisos_ui.py",
+  "visor_json.py",
+  "ediciones.py",
+  "ediciones.json",
+  "estado_documento.py",
+  "informe_dia.py",
+  "seguimiento.py",
+  "resumen_hoy.py",
+  "cierre.py",
+  "desofuscar.py",
+  "consulta_tramas.py",
+  "reglas_pais.json",
+  "catalogo_bolivia.json",
+  "fuentes",
+  "satcom.ico"
+ ],
+ "herramientas": {
+  "rx": {
+   "edicion": "ambas",
+   "archivos": [
+    "flip_rx.py"
+   ]
+  },
+  "tramas": {
+   "edicion": "ambas",
+   "archivos": [
+    "flip_rx.py"
+   ]
+  },
+  "auditoria": {
+   "edicion": "ambas",
+   "archivos": [
+    "flip_rx.py"
+   ]
+  },
+  "buckets": {
+   "edicion": "ambas",
+   "archivos": [
+    "mapa_buckets.py"
+   ]
+  },
+  "reprocesos": {
+   "edicion": "ambas",
+   "archivos": [
+    "reproceso_comprobantes.py"
+   ]
+  },
+  "doctor": {
+   "edicion": "ambas",
+   "archivos": [
+    "doctor_tramas.py",
+    "in_a_dto.py"
+   ]
+  },
+  "brujula": {
+   "edicion": "ambas",
+   "archivos": [
+    "brujula.py"
+   ]
+  },
+  "desofuscador": {
+   "edicion": "ambas",
+   "archivos": [
+    "desofuscador.html",
+    "desofuscar.py"
+   ]
+  },
+  "envio_trama": {
+   "edicion": "ambas",
+   "archivos": [
+    "envio_trama.py"
+   ]
+  },
+  "reproceso_web": {
+   "edicion": "escritorio",
+   "archivos": [
+    "reproceso_web.py"
+   ]
+  },
+  "pendientes": {
+   "edicion": "servidor",
+   "archivos": [
+    "pendientes.py"
+   ]
+  },
+  "reprocesador": {
+   "edicion": "servidor",
+   "archivos": [
+    "reprocesador_tramas.py"
+   ]
+  },
+  "reemision_cr": {
+   "edicion": "servidor",
+   "archivos": [
+    "reemision_cr.py"
+   ]
+  },
+  "simphony": {
+   "edicion": "servidor",
+   "archivos": [
+    "revisor_simphony.py"
+   ]
+  },
+  "reenvio_simphony": {
+   "edicion": "servidor",
+   "archivos": [
+    "reenvio_simphony.py"
+   ]
+  },
+  "reprocesador_simphony": {
+   "edicion": "servidor",
+   "archivos": [
+    "reprocesador_simphony.py"
+   ]
+  },
+  "diagnostico": {
+   "edicion": "servidor",
+   "archivos": [
+    "diagnostico_mysatcom.py",
+    "cargar_logs_bd.py"
+   ]
+  },
+  "pulso": {
+   "edicion": "servidor",
+   "archivos": [
+    "diagnostico_mysatcom.py",
+    "pulso_centro.py"
+   ]
+  },
+  "conciliador": {
+   "edicion": "servidor",
+   "archivos": [
+    "conciliador.py"
+   ]
+  },
+  "rescate": {
+   "edicion": "servidor",
+   "archivos": [
+    "rescate_ftp.py"
+   ]
+  },
+  "diagnostico_sp": {
+   "edicion": "servidor",
+   "archivos": [
+    "diagnostico_sp.py"
+   ]
+  },
+  "micros_carga": {
+   "edicion": "servidor",
+   "archivos": [
+    "micros_carga.py"
+   ]
+  }
+ },
+ "apoyo": {
+  "escritorio": [
+   "conciliador.py",
+   "pendientes.py",
+   "reprocesador_simphony.py",
+   "reprocesador_tramas.py",
+   "rescate_ftp.py"
+  ],
+  "servidor": []
+ }
+}

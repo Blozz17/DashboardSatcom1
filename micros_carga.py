@@ -69,6 +69,15 @@ MONTOS = {"DOC_BASE_CERO", "DOC_BASE_DIF_CERO", "DOC_BASE_NO_IVA", "DOC_MONTO_IV
 MARCA = "SATCOM_FIN"
 
 
+def _reproceso_web():
+    """Reproceso web solo existe en la edicion Escritorio: aqui se pide con aviso claro si falta."""
+    try:
+        import reproceso_web
+    except ImportError:
+        raise RuntimeError("Esta funcion usa Reproceso web, que viene en la edicion Escritorio.")
+    return reproceso_web
+
+
 def _sel(c):
     return "CAST(D.%s AS VARCHAR(40)) AS %s" % (c, c) if c in MONTOS or c == "DOC_FECHA" else "D." + c
 
@@ -1098,7 +1107,7 @@ def gui():
             fw.addWidget(QLabel("mySatcom:", objectName="suave"))
             self.c_srv = QComboBox()
             try:
-                import reproceso_web as RW
+                RW = _reproceso_web()
                 for n, v in RW.servidores().items():
                     u, _ = RW._srv(v)
                     self.c_srv.addItem("%s  (%s)" % (n, u), u)
@@ -1223,7 +1232,7 @@ def gui():
             if not any(c.doc and c.doc.numero for c in self.cruces):
                 QMessageBox.information(self, "mySatcom", "Primero cruza con Micros: no hay números de factura.")
                 return
-            import reproceso_web as RW
+            RW = _reproceso_web()
             base = self.c_srv.currentData() or ""
             acc = RW.leer_acceso(base) if base else {}
             usr, pwd = acc.get("usuario", ""), acc.get("clave", "")
