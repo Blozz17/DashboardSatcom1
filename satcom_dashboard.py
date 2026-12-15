@@ -490,10 +490,30 @@ def buscar_script(nombre, carpetas, fijo=None):
     return max(parecidos, key=_clave_version) if parecidos else ""
 
 
-def cargar_modulos(carpeta):
-    """Modulos de fabrica + modulos.json (si existe). Devuelve (lista, aviso)."""
-    por_clave = {m["clave"]: dict(m) for m in MODULOS}
-    orden = [m["clave"] for m in MODULOS]
+def _edicion_activa():
+    """La edicion fijada (SATCOM_EDICION o edicion.txt, que escribe el armado del .exe); None = carpeta de
+    desarrollo sin edicion: se ven todas las herramientas."""
+    try:
+        import ediciones as _ED
+        return (_ED.edicion_explicita() or None) if _ED.cargar_manifiesto()["herramientas"] else None
+    except ImportError:
+        return None
+
+
+def cargar_modulos(carpeta, edicion=None):
+    """Modulos de fabrica + modulos.json (si existe). Devuelve (lista, aviso).
+    edicion ('escritorio'/'servidor'): deja solo las herramientas de esa edicion; None = todas."""
+    de_fabrica = list(MODULOS)
+    excluidas = set()
+    if edicion:
+        import ediciones as _ED
+        m_ed = _ED.cargar_manifiesto()
+        propias = set(_ED.claves_de(edicion, m_ed))
+        conocidas = set(m_ed["herramientas"])
+        de_fabrica = [m for m in MODULOS if m["clave"] in propias or m["clave"] not in conocidas]
+        excluidas = {m["clave"] for m in MODULOS} - {m["clave"] for m in de_fabrica}
+    por_clave = {m["clave"]: dict(m) for m in de_fabrica}
+    orden = [m["clave"] for m in de_fabrica]
     aviso = ""
     ruta = os.path.join(carpeta, "modulos.json")
     if os.path.isfile(ruta):
@@ -506,6 +526,8 @@ def cargar_modulos(carpeta):
                 if not isinstance(e, dict):
                     raise ValueError("la entrada %d no es un objeto {...}" % (i + 1))
                 clave = str(e.get("clave") or re.sub(r"\W+", "_", os.path.splitext(str(e.get("script", "")))[0]).lower())
+                if clave in excluidas:                        # herramienta de la otra edicion: se ignora en silencio
+                    continue
                 if not clave or (clave not in por_clave and not e.get("script")):
                     raise ValueError("la entrada %d necesita \"script\" (y \"clave\" si es un modulo nuevo)" % (i + 1))
                 if "args" in e and not isinstance(e["args"], list):
@@ -3600,7 +3622,7 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
 
         # ── carga de modulos ─────────────────────────────────────────────
         def recargar(self, primera=False):
-            self.modulos, aviso = cargar_modulos(self.carpeta)
+            self.modulos, aviso = cargar_modulos(self.carpeta, _edicion_activa())
             # v3.11: «mas» = todas las que no son principales, también las ocultas (cada una va en su sistema)
             self._todos = list(cargar_modulos.todos)
             self.mas = [m for m in self._todos if m not in self.modulos]
@@ -3880,7 +3902,7 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
             """La revisión diaria (solo lectura): Pendientes --ensayo --html; el informe se abre solo al terminar."""
             m = next((x for x in self.modulos if x["clave"] == "pendientes"), None)
             if not m or not m.get("ruta"):
-                return self.aviso.mostrar("No encuentro pendientes.py en esta carpeta.", "warn", 6000)
+                return self.aviso.mostrar("Pendientes no viene en esta edición o falta pendientes.py en la carpeta.", "warn", 6000)
             if any(p.poll() is None for p in self.procesos.get("pendientes", [])):
                 return self.decir("Pendientes ya está abierto o revisando; espera a que termine.")
             try:
@@ -4853,7 +4875,7 @@ def main(argv=None):
     carpeta = os.path.abspath(a.carpeta) if a.carpeta else None
     base = carpeta or carpeta_propia()
     if a.listar:
-        mods, aviso = cargar_modulos(base)
+        mods, aviso = cargar_modulos(base, _edicion_activa())
         for m in mods:
             ruta = buscar_script(m["script"], [base, carpeta_propia()])
             print("%-20s %-28s %s" % (m["nombre"], " ".join([m["script"]] + m["args"]),

@@ -22,13 +22,44 @@ import sys
 VERSION = "1.6.4"                            # cambio 07/12/2026 1.6.4: envio_trama.py (Buscar en EnvioTrama). 04/12/2026 1.6.3: pulso_centro.py (Centro de control que decide). 1.6.2: estado_documento.py (estado en el buscador). 1.6.1: satcom_core.py (núcleo común). Antes 1.6, 01/12/2026: Cheques de Micros (v3.8). Antes 1.5: Reemisión Costa Rica (v3.7). Antes 1.4: Reenvío Simphony
 CARPETA = "Herramientas SatcomLa"
 DATOS = ("catalogo_bolivia.json", "reglas_pais.json")   # cambio: se copian solo si no existen (el usuario los puede cambiar)
-PROPIOS = {"satcom_dashboard.py", "reproceso_comprobantes.py", "flip_rx.py", "doctor_tramas.py", "in_a_dto.py",
+_PROPIOS_TODOS = {"satcom_dashboard.py", "reproceso_comprobantes.py", "flip_rx.py", "doctor_tramas.py", "in_a_dto.py",
            "reprocesador_tramas.py", "rescate_ftp.py", "diagnostico_mysatcom.py",
            "mapa_buckets.py", "conciliador.py", "satcom_sesion.py", "cargar_logs_bd.py",
            "reproceso_web.py", "revisor_simphony.py", "reenvio_simphony.py", "reprocesador_simphony.py",
            "reemision_cr.py", "micros_carga.py", "pendientes.py", "cierre.py", "informe_dia.py", "seguimiento.py", "brujula.py", "avisos_ui.py", "desofuscar.py", "resumen_hoy.py",
            "diagnostico_sp.py", "visor_json.py", "satcom_core.py", "estado_documento.py", "pulso_centro.py",
            "envio_trama.py"}  # nuevo 07/12: Buscar en EnvioTrama  # nuevo 03/12: núcleo común. n33: Diagnóstico de SP y visor JSON  # nuevo: Pendientes (dashboard 3.9)                                          # nuevo v1.5: Reemisión Costa Rica                           # cambio: modulos nuevos v3.1, v3.2 y v3.3
+
+try:                                         # nuevo 15/12/2026: ediciones Escritorio / Servidor (manifiesto ediciones.json)
+    import ediciones as _EDI
+except ImportError:
+    _EDI = None
+
+
+def propios(edicion=None):
+    """Modulos que '--ejecutar' deja correr en esa edicion. Sin edicion indicada ni fijada (carpeta de desarrollo)
+    o sin manifiesto: la lista completa de siempre."""
+    if _EDI is not None:
+        ed = edicion or _EDI.edicion_explicita()
+        p = set(_EDI.propios_de(ed)) if ed else set()
+        if p:
+            return p
+    return set(_PROPIOS_TODOS)
+
+
+def _conocidos():
+    c = set(_PROPIOS_TODOS)
+    if _EDI is not None:
+        m = _EDI.cargar_manifiesto()
+        for e in (m.get("herramientas") or {}).values():
+            c.update(a for a in e.get("archivos", []) if a.endswith(".py"))
+        c.update(a for a in m.get("comunes", []) if a.endswith(".py"))
+        for v in (m.get("apoyo") or {}).values():
+            c.update(v)
+    return c
+
+
+PROPIOS = propios()                          # alias: la edicion fijada (o todos, en desarrollo)
 
 
 def _origen():
@@ -100,8 +131,12 @@ def permitido(script):
     if not (ruta.lower().endswith(".py") and os.path.isfile(ruta)):
         return False
     carpeta = os.path.normcase(os.path.realpath(_destino()))
-    if os.path.normcase(os.path.dirname(ruta)) == carpeta and os.path.basename(ruta).lower() in PROPIOS:
-        return True                              # modulo propio: pide la clave por su cuenta
+    base = os.path.basename(ruta).lower()
+    if os.path.normcase(os.path.dirname(ruta)) == carpeta:
+        if base in propios():
+            return True                          # modulo propio de esta edicion: pide la clave por su cuenta
+        if base in _conocidos():
+            return False                         # es nuestro pero de la otra edicion: no se abre ni con clave
     try:                                         # modulo extra: solo si el Centro ya se abrio con la clave
         sys.path.insert(0, _destino())
         import satcom_theme

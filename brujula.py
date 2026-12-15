@@ -431,6 +431,13 @@ def gui(ejecutar=True):
             self.estado.setText("Plan copiado (pégalo en el ticket o en el chat).")
 
         def abrir(self, script, nombre):
+            try:                                              # edicion: no abrir lo que esta edicion no trae
+                import ediciones as _ED
+                if script not in _ED.propios_de():
+                    self.estado.setText("%s no viene en esta edición del Centro." % nombre)
+                    return
+            except ImportError:
+                pass
             ruta = os.path.join(os.path.dirname(os.path.abspath(__file__)), script)
             if not os.path.isfile(ruta):
                 self.estado.setText("No encontré %s junto a este archivo: ábrelo desde el Centro (%s)." % (script, nombre))

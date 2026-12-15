@@ -44,8 +44,8 @@ def _valida(v):
     return v if v in EDICIONES else ""
 
 
-def edicion_actual():
-    """'escritorio' (por defecto) o 'servidor'."""
+def edicion_explicita():
+    """La edicion fijada por SATCOM_EDICION o por edicion.txt; '' si nadie la fijo (carpeta de desarrollo)."""
     v = _valida(os.environ.get("SATCOM_EDICION"))
     if v:
         return v
@@ -57,7 +57,12 @@ def edicion_actual():
                 return v
         except OSError:
             pass
-    return "escritorio"
+    return ""
+
+
+def edicion_actual():
+    """'escritorio' (por defecto) o 'servidor'."""
+    return edicion_explicita() or "escritorio"
 
 
 def _edicion(e):
