@@ -75,7 +75,7 @@
 ## 3. Qué es el dashboard
 
 `satcom_dashboard.py` es el **Centro de herramientas**: una ventana PySide6 que lanza cada herramienta en un proceso aparte
-(`subprocess.Popen`). Se abre con `Abrir dashboard.bat` o `python satcom_dashboard.py` (`--sin-animacion` para escritorio remoto),
+(`subprocess.Popen`). Se abre con `Abrir dashboard.bat` (`/edicion escritorio|servidor`, o los atajos `Abrir dashboard Escritorio.bat` / `Abrir dashboard Servidor.bat`, para ver una sola edicion desde el codigo) o `python satcom_dashboard.py` (`--sin-animacion` para escritorio remoto),
 o con el .exe `SatcomHerramientas.exe` (que pide la clave).
 
 ### Inicio actual (v3.12 en código, la cadena `VERSION` sigue en "3.10" porque una prueba la fija)
