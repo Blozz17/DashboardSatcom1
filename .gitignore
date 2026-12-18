@@ -29,10 +29,17 @@ pendientes/
 micros_carga/
 RX_desde_BD/
 reproceso_web/
-sql/
 ajustes/
 
 # Capturas sueltas
 *.png
 .ruff_cache/
 build_ediciones/
+
+# Credenciales cifradas (DPAPI, solo valen en este usuario de Windows)
+secretos/
+
+# SQL con datos de clientes embebidos (generados/laboratorio)
+sql/1_carga_logs.sql
+sql/lab_fila_scol_*.sql
+sql/lab_caso_bd_*.sql

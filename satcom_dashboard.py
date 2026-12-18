@@ -4052,24 +4052,58 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
                 return self.ticket_pegado(texto)
             self.buscar.insert(" ".join(texto.split()))
 
+        def zoho_configurar(self):
+            """Un solo cuadro con Client ID, Client Secret, codigo del Self Client y orgId (cambio 16/12/2026).
+            El codigo se cambia por un refresh_token y todo se guarda cifrado (DPAPI). True si quedo configurado."""
+            from PySide6.QtWidgets import QDialog, QDialogButtonBox, QFormLayout, QLabel, QLineEdit, QVBoxLayout
+            dlg = QDialog(self)
+            dlg.setWindowTitle("Configurar Zoho Desk (una sola vez)")
+            lay = QVBoxLayout(dlg)
+            ayuda = QLabel("En api-console.zoho.com: Self Client > Generate Code, con el scope\n"
+                           "Desk.tickets.READ,Desk.basic.READ,Desk.search.READ (10 minutos).\n"
+                           "El codigo dura pocos minutos: pegalo y acepta enseguida. Todo se guarda cifrado en este equipo.")
+            ayuda.setWordWrap(True)
+            lay.addWidget(ayuda)
+            form = QFormLayout()
+            campos = {}
+            for clave, etiqueta, oculto in (("id", "Client ID", False), ("secreto", "Client Secret", True),
+                                            ("codigo", "Codigo (Generate Code)", True), ("org", "ID de la organizacion (orgId)", False)):
+                c = QLineEdit()
+                if oculto:
+                    c.setEchoMode(QLineEdit.EchoMode.Password)
+                campos[clave] = c
+                form.addRow(etiqueta, c)
+            lay.addLayout(form)
+            err = QLabel("")
+            err.setWordWrap(True)
+            lay.addWidget(err)
+            bt = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+            lay.addWidget(bt)
+            ok = {"v": False}
+
+            def aceptar():
+                try:
+                    ZD.configurar(campos["id"].text(), campos["secreto"].text(), campos["codigo"].text(), campos["org"].text())
+                except ZD.ErrorZoho as ex:
+                    err.setText(str(ex))
+                    return
+                ok["v"] = True
+                dlg.accept()
+            bt.accepted.connect(aceptar)
+            bt.rejected.connect(dlg.reject)
+            dlg.exec()
+            return ok["v"]
+
         def ticket_zoho(self, numero, ed=None, dialogo=True):
             """«#12345» en el buscador: trae el ticket de Zoho Desk (solo lectura) y sugiere herramientas.
-            Si no hay token guardado lo pide una vez (se cifra con DPAPI; nunca va a archivos ni a la bitácora)."""
-            import satcom_core as SC
-            from PySide6.QtWidgets import QInputDialog, QLineEdit
+            Si Zoho no esta configurado abre un cuadro unico (se cifra con DPAPI; nunca va a archivos ni a la bitacora)."""
             try:
-                if not SC.leer_secreto(ZD.SECRETO_TOKEN):
+                if not ZD.configurado():
                     if not dialogo:
                         return False
-                    tok, ok = QInputDialog.getText(self, "Zoho Desk", "Token de solo lectura (Self Client). Se guarda cifrado en este equipo:",
-                                                   QLineEdit.EchoMode.Password)
-                    if not ok or not tok.strip():
+                    if not self.zoho_configurar():
                         return True
-                    org, ok = QInputDialog.getText(self, "Zoho Desk", "ID de la organización (orgId):")
-                    if not ok or not org.strip():
-                        return True
-                    SC.guardar_secreto(ZD.SECRETO_TOKEN, tok.strip())
-                    SC.guardar_secreto(ZD.SECRETO_ORG, org.strip())
+                    self.aviso.mostrar("Zoho Desk configurado.", "ok", 4000)
                 t = ZD.leer_ticket(numero)
             except NotImplementedError:
                 self.aviso.mostrar("Zoho Desk solo funciona en Windows.", "warn", 6000)
@@ -4081,10 +4115,21 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
             self.buscar.clear()
             self.buscar.blockSignals(False)
             anotar(self.carpeta, "zoho", "ticket %s leído (solo lectura)" % numero)
-            self.ticket_pegado(t["asunto"] + "\n" + t["primer_mensaje"])
+            self.ticket_pegado(t["asunto"] + "\n" + t["primer_mensaje"], origen="Ticket %s de Zoho: %s" % (numero, t["asunto"][:80] or "(sin asunto)"))
             return True
 
-        def ticket_pegado(self, texto):
+        def zoho_reconfigurar(self):
+            """«#zoho» en el buscador: borra lo guardado y pide la configuracion de nuevo."""
+            try:
+                ZD.olvidar()
+            except NotImplementedError:
+                self.aviso.mostrar("Zoho Desk solo funciona en Windows.", "warn", 6000)
+                return True
+            if self.zoho_configurar():
+                self.aviso.mostrar("Zoho Desk configurado.", "ok", 4000)
+            return True
+
+        def ticket_pegado(self, texto, origen=None):
             """Texto de un ticket pegado: sugiere herramientas. No ejecuta nada; el texto no se guarda ni se anota."""
             ed = _edicion_activa() or "escritorio"
             try:
@@ -4095,6 +4140,9 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
             self.ver(0)
             self.res_tabla.setRowCount(0)
             self._limpiar(self.res_acciones)
+            for w in (getattr(self, "res_estado", None), getattr(self, "res_estado_tabla", None)):
+                if w is not None:                                     # 16/12: el estado de una búsqueda anterior ya no aplica
+                    w.setVisible(False)
             por = {m["clave"]: m for m in self.todas()}
             sugs = [s for s in rec.sugerencias if s.clave in por]
             otra = rec.datos.get("en_otra_edicion", [])
@@ -4105,6 +4153,8 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
             else:
                 self.res_titulo.setText("Sugerencia para este texto%s" % ("" if rec.seguro else " (con dudas, revísala)"))
                 self.res_titulo.setStyleSheet("color: %s" % (T["accent"] if rec.seguro else T["warn"]))
+            if origen:                                                # 16/12: se ve de qué ticket de Zoho viene
+                self.res_titulo.setText(origen + " — " + self.res_titulo.text())
             for sg in sugs:
                 m = por[sg.clave]
                 b = QPushButton("%s\n%s" % (m.get("nombre", sg.clave), sg.motivo), objectName="primario" if sg is sugs[0] else "secundario")
@@ -4480,6 +4530,8 @@ def gui(carpeta=None, animar=True, ejecutar=True, portable=None):             # 
         # ── buscador global ──────────────────────────────────────────────
         def buscar_global(self, aguja):
             aguja = (aguja or "").strip()
+            if ZD and RC and aguja.lower() in ("#zoho", "$zoho"):                                # cambio 16/12/2026: volver a configurar Zoho
+                return self.zoho_reconfigurar()
             if ZD and RC and aguja.startswith("#") and ZD.numero_de_ticket(aguja):   # nuevo 15/12/2026: «#12345» = ticket de Zoho
                 return self.ticket_zoho(ZD.numero_de_ticket(aguja))
             if RH and len(aguja) > 60 and RH.parece_trama(aguja):    # nuevo v3.10

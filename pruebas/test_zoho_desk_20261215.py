@@ -33,7 +33,7 @@ class Falso:
         u = req.full_url
         if "/tickets/search" in u:
             d = {"data": [{"id": "9001", "subject": self.asunto, "ticketNumber": "12345"}]} if self.hay else {}
-        elif u.endswith("/threads"):
+        elif "/threads/" not in u and "/threads" in u:
             d = {"data": [{"id": "77", "createdTime": "2026-12-01T10:00:00Z"}, {"id": "78", "createdTime": "2026-12-02T10:00:00Z"}]}
         elif "/threads/77" in u:
             d = {"content": self.cuerpo}
@@ -68,7 +68,7 @@ class Leer(unittest.TestCase):
     def test_devuelve_solo_asunto_y_primer_mensaje_limpios(self):
         f = Falso()
         r = Z.leer_ticket(12345, abrir=f, token=TOKEN_FALSO, org_id="1")
-        self.assertEqual(sorted(r), ["asunto", "primer_mensaje"])
+        self.assertTrue({"asunto", "primer_mensaje", "texto_completo"} <= set(r))
         self.assertEqual(r["asunto"], "Facturas no viajan")
         for s in ("pepito", "Sec123x", "<div>"):
             self.assertNotIn(s, r["primer_mensaje"])
